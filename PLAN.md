@@ -102,10 +102,17 @@ The app owns this queue. ExoPlayer only receives a flat, ordered list of songs, 
 
 Each milestone ends with an APK you can install.
 
-1. **Skeleton:**
+1. **Skeleton:** _done on 2026-12-22, apart from CI and release signing._
    - KMP project, Koin, Room and the CI build that produces a signed APK.
    - Sign-in screen: server URL, then username/password or Quick Connect.
    - The sign-in session is stored securely, plus the server reachability check.
+
+   Status:
+   - [x] Project builds locally (`make`): unit tests pass, debug APK and (unsigned, R8-shrunk) release APK build.
+   - [x] Sign-in (address → username/password or Quick Connect), Keystore-encrypted session, reachability check, sign-out that deletes the account's data.
+   - [x] Debug APK tested against the real server on the Poco X8 Pro.
+   - [ ] First CI run on GitHub (`ci.yml`, `release.yml`) — nothing pushed yet.
+   - [ ] Create the release keystore and add the `LIRA_*` repository secrets (see README).
 2. **Library:**
    - Full and incremental sync.
    - Browse home, artists, albums, playlists and Favourites in paged lists.

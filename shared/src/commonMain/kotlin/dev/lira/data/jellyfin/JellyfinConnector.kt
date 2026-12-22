@@ -1,9 +1,11 @@
 package dev.lira.data.jellyfin
 
 import dev.lira.auth.Session
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import org.jellyfin.sdk.Jellyfin
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.HttpClientOptions
@@ -51,7 +53,7 @@ class JellyfinConnector(private val jellyfin: Jellyfin) {
 
         for (url in candidates) {
             val info = try {
-                apiFor(url).systemApi.getPublicSystemInfo().content
+                onNetwork { apiFor(url).systemApi.getPublicSystemInfo().content }
             } catch (_: ApiClientException) {
                 continue
             } catch (_: IllegalArgumentException) {
@@ -65,7 +67,7 @@ class JellyfinConnector(private val jellyfin: Jellyfin) {
     }
 
     suspend fun isQuickConnectEnabled(server: ServerInfo): Boolean = try {
-        apiFor(server.baseUrl).authenticationApi.getQuickConnectEnabled().content
+        onNetwork { apiFor(server.baseUrl).authenticationApi.getQuickConnectEnabled().content }
     } catch (_: ApiClientException) {
         false
     }
@@ -84,14 +86,14 @@ class JellyfinConnector(private val jellyfin: Jellyfin) {
         }
         val secret = state.secret
         emit(QuickConnectState.Done(authenticate(server) { authenticationApi.authenticateWithQuickConnect(secret).content }))
-    }
+    }.flowOn(Dispatchers.IO)
 
     private suspend fun authenticate(
         server: ServerInfo,
         call: suspend ApiClient.() -> AuthenticationResult,
     ): SignInResult {
         val result = try {
-            apiFor(server.baseUrl).call()
+            onNetwork { apiFor(server.baseUrl).call() }
         } catch (e: InvalidStatusException) {
             return if (e.status == 401 || e.status == 403) {
                 SignInResult.InvalidCredentials

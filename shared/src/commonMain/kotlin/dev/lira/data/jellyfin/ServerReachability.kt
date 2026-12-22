@@ -19,7 +19,7 @@ class ServerReachability(private val client: JellyfinClient) {
         _state.value = Reachability.Checking
         val reachable = withTimeoutOrNull(CHECK_TIMEOUT) {
             try {
-                client.api.systemApi.getPublicSystemInfo()
+                onNetwork { client.api.systemApi.getPublicSystemInfo() }
                 true
             } catch (_: ApiClientException) {
                 false

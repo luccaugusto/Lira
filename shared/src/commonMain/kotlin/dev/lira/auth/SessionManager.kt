@@ -5,6 +5,7 @@ import dev.lira.data.db.ServerEntity
 import dev.lira.data.db.UserEntity
 import dev.lira.data.jellyfin.JellyfinClient
 import dev.lira.data.jellyfin.ServerReachability
+import dev.lira.data.jellyfin.onNetwork
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -54,7 +55,7 @@ class SessionManager(
         val session = (state.value as? AuthState.SignedIn)?.session ?: return
         withTimeoutOrNull(SIGN_OUT_TIMEOUT) {
             try {
-                client.api.sessionApi.reportSessionEnded()
+                onNetwork { client.api.sessionApi.reportSessionEnded() }
             } catch (_: ApiClientException) {
             }
         }
