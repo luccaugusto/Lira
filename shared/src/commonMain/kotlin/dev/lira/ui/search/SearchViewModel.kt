@@ -38,5 +38,7 @@ class SearchViewModel(
         _query.value = value
     }
 
-    fun play(track: TrackEntity) = playback.play(listOf(track))
+    fun play(track: TrackEntity) = playback.play(listOf(track), 0, "Search")
+
+    fun addToQueue(track: TrackEntity) = playback.addToQueue(listOf(track))
 }

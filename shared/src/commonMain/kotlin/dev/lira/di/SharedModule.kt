@@ -9,6 +9,7 @@ import dev.lira.data.jellyfin.JellyfinLibrarySource
 import dev.lira.data.jellyfin.ServerReachability
 import dev.lira.data.jellyfin.StreamUrls
 import dev.lira.playback.PlayReporter
+import dev.lira.playback.QueueManager
 import dev.lira.sync.LibrarySource
 import dev.lira.sync.LibrarySync
 import dev.lira.sync.SyncRunner
@@ -21,6 +22,7 @@ import dev.lira.ui.detail.PlaylistViewModel
 import dev.lira.ui.home.HomeViewModel
 import dev.lira.ui.library.LibraryViewModel
 import dev.lira.ui.player.PlayerViewModel
+import dev.lira.ui.player.QueueViewModel
 import dev.lira.ui.search.SearchViewModel
 import dev.lira.ui.signin.SignInViewModel
 import org.koin.core.module.dsl.bind
@@ -33,6 +35,7 @@ import org.koin.dsl.module
 val sharedModule = module {
     single { get<AppDatabase>().accountDao() }
     single { get<AppDatabase>().libraryDao() }
+    single { get<AppDatabase>().queueDao() }
     singleOf(::JellyfinClient)
     singleOf(::JellyfinConnector)
     singleOf(::ServerReachability)
@@ -44,6 +47,7 @@ val sharedModule = module {
     singleOf(::Artwork)
     singleOf(::StreamUrls)
     singleOf(::PlayReporter)
+    single { QueueManager(get(), get(), get()) }
 
     viewModelOf(::AppViewModel)
     viewModelOf(::SignInViewModel)
@@ -52,6 +56,7 @@ val sharedModule = module {
     viewModelOf(::SearchViewModel)
     viewModelOf(::AccountViewModel)
     viewModelOf(::PlayerViewModel)
+    viewModelOf(::QueueViewModel)
     viewModel { (id: String) -> AlbumViewModel(id, get(), get(), get()) }
     viewModel { (id: String) -> ArtistViewModel(id, get(), get()) }
     viewModel { (id: String) -> PlaylistViewModel(id, get(), get(), get()) }

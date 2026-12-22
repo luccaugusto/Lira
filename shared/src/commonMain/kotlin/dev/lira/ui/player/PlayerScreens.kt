@@ -19,6 +19,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -40,9 +41,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.lira.playback.PlaybackState
+import dev.lira.playback.RepeatMode
 import dev.lira.ui.components.Cover
 import dev.lira.ui.components.EmptyMessage
 import dev.lira.ui.components.PauseIcon
+import dev.lira.ui.components.PlaylistIcon
+import dev.lira.ui.components.RepeatIcon
+import dev.lira.ui.components.RepeatOneIcon
+import dev.lira.ui.components.ShuffleIcon
 import dev.lira.ui.components.SkipNextIcon
 import dev.lira.ui.components.SkipPreviousIcon
 import dev.lira.ui.components.formatDuration
@@ -85,7 +91,12 @@ fun MiniPlayer(onOpen: () -> Unit, viewModel: PlayerViewModel = koinViewModel())
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NowPlayingScreen(onClose: () -> Unit, onAlbum: (String) -> Unit, viewModel: PlayerViewModel = koinViewModel()) {
+fun NowPlayingScreen(
+    onClose: () -> Unit,
+    onAlbum: (String) -> Unit,
+    onQueue: () -> Unit,
+    viewModel: PlayerViewModel = koinViewModel(),
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     Scaffold(
@@ -94,6 +105,9 @@ fun NowPlayingScreen(onClose: () -> Unit, onAlbum: (String) -> Unit, viewModel: 
                 title = {},
                 navigationIcon = {
                     IconButton(onClick = onClose) { Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Close") }
+                },
+                actions = {
+                    if (state.current != null) IconButton(onClick = onQueue) { Icon(PlaylistIcon, contentDescription = "Queue") }
                 },
             )
         },
@@ -144,9 +158,13 @@ fun NowPlayingScreen(onClose: () -> Unit, onAlbum: (String) -> Unit, viewModel: 
             Spacer(Modifier.height(8.dp))
             SeekBar(state, viewModel::seekTo)
             Row(
-                horizontalArrangement = Arrangement.spacedBy(24.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                IconToggleButton(checked = state.shuffle, onCheckedChange = { viewModel.toggleShuffle() }) {
+                    Icon(ShuffleIcon, contentDescription = if (state.shuffle) "Shuffle on" else "Shuffle off")
+                }
                 IconButton(onClick = viewModel::previous, modifier = Modifier.size(56.dp)) {
                     Icon(SkipPreviousIcon, contentDescription = "Previous", modifier = Modifier.size(36.dp))
                 }
@@ -155,6 +173,13 @@ fun NowPlayingScreen(onClose: () -> Unit, onAlbum: (String) -> Unit, viewModel: 
                 }
                 IconButton(onClick = viewModel::next, enabled = state.hasNext, modifier = Modifier.size(56.dp)) {
                     Icon(SkipNextIcon, contentDescription = "Next", modifier = Modifier.size(36.dp))
+                }
+                IconToggleButton(checked = state.repeat != RepeatMode.Off, onCheckedChange = { viewModel.cycleRepeat() }) {
+                    when (state.repeat) {
+                        RepeatMode.Off -> Icon(RepeatIcon, contentDescription = "Repeat off")
+                        RepeatMode.All -> Icon(RepeatIcon, contentDescription = "Repeat all")
+                        RepeatMode.One -> Icon(RepeatOneIcon, contentDescription = "Repeat one")
+                    }
                 }
             }
             state.error?.let {

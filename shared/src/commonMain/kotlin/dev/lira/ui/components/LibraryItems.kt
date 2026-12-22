@@ -16,13 +16,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -150,7 +157,13 @@ fun PlaylistListRow(playlist: PlaylistRow, onClick: () -> Unit) {
 
 /** A song with its cover; [number] replaces the cover, as on an album's own page. */
 @Composable
-fun TrackRow(track: TrackEntity, onClick: () -> Unit, number: Int? = null, showArtist: Boolean = true) {
+fun TrackRow(
+    track: TrackEntity,
+    onClick: () -> Unit,
+    number: Int? = null,
+    showArtist: Boolean = true,
+    onAddToQueue: (() -> Unit)? = null,
+) {
     ListItem(
         onClick = onClick,
         supportingContent = if (showArtist) {
@@ -181,9 +194,27 @@ fun TrackRow(track: TrackEntity, onClick: () -> Unit, number: Int? = null, showA
                     )
                 }
                 track.durationMs?.let { Text(formatDuration(it), style = MaterialTheme.typography.bodySmall) }
+                if (onAddToQueue != null) TrackMenu(onAddToQueue)
             }
         },
     ) { Text(track.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+}
+
+@Composable
+private fun TrackMenu(onAddToQueue: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, contentDescription = "More") }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text("Add to queue") },
+                onClick = {
+                    open = false
+                    onAddToQueue()
+                },
+            )
+        }
+    }
 }
 
 @Composable

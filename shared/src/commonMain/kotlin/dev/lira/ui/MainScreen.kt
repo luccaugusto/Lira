@@ -32,6 +32,7 @@ import dev.lira.ui.home.HomeScreen
 import dev.lira.ui.library.LibraryScreen
 import dev.lira.ui.player.MiniPlayer
 import dev.lira.ui.player.NowPlayingScreen
+import dev.lira.ui.player.QueueScreen
 import dev.lira.ui.search.SearchScreen
 import kotlinx.serialization.Serializable
 import kotlin.reflect.KClass
@@ -44,6 +45,7 @@ import kotlin.reflect.KClass
 @Serializable private data class ArtistRoute(val id: String)
 @Serializable private data class PlaylistRoute(val id: String)
 @Serializable private data object NowPlayingRoute
+@Serializable private data object QueueRoute
 
 private class TopLevel(val route: Any, val routeClass: KClass<*>, val label: String, val icon: ImageVector)
 
@@ -60,11 +62,11 @@ fun MainScreen() {
     val backStackEntry by nav.currentBackStackEntryAsState()
     val destination = backStackEntry?.destination
 
-    val onNowPlaying = destination?.hasRoute(NowPlayingRoute::class) == true
+    val fullScreen = destination?.hasRoute(NowPlayingRoute::class) == true || destination?.hasRoute(QueueRoute::class) == true
 
     Scaffold(
         bottomBar = {
-            if (!onNowPlaying) {
+            if (!fullScreen) {
                 Column {
                     MiniPlayer(onOpen = { nav.navigate(NowPlayingRoute) { launchSingleTop = true } })
                     NavigationBar {
@@ -105,10 +107,13 @@ fun MainScreen() {
             composable<ArtistRoute> { ArtistScreen(it.toRoute<ArtistRoute>().id, onBack, onAlbum) }
             composable<PlaylistRoute> { PlaylistScreen(it.toRoute<PlaylistRoute>().id, onBack) }
             composable<NowPlayingRoute> {
-                NowPlayingScreen(onClose = onBack, onAlbum = { id ->
-                    nav.navigate(AlbumRoute(id)) { popUpTo<NowPlayingRoute> { inclusive = true } }
-                })
+                NowPlayingScreen(
+                    onClose = onBack,
+                    onAlbum = { id -> nav.navigate(AlbumRoute(id)) { popUpTo<NowPlayingRoute> { inclusive = true } } },
+                    onQueue = { nav.navigate(QueueRoute) { launchSingleTop = true } },
+                )
             }
+            composable<QueueRoute> { QueueScreen(onBack) }
         }
     }
 }

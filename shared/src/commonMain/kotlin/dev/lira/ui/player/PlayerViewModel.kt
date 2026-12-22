@@ -12,4 +12,6 @@ class PlayerViewModel(private val playback: PlaybackController) : ViewModel() {
     fun next() = playback.next()
     fun previous() = playback.previous()
     fun seekTo(positionMs: Long) = playback.seekTo(positionMs)
+    fun toggleShuffle() = playback.toggleShuffle()
+    fun cycleRepeat() = playback.cycleRepeat()
 }

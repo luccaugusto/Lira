@@ -289,6 +289,9 @@ interface LibraryDao {
     )
     suspend fun playlistTracks(serverId: String, userId: String, playlistId: String): List<TrackEntity>
 
+    @Query("SELECT * FROM tracks WHERE serverId = :serverId AND userId = :userId AND id IN (:ids)")
+    suspend fun tracksByIds(serverId: String, userId: String, ids: List<String>): List<TrackEntity>
+
     @Query(
         """
         SELECT a.* FROM artists a JOIN artists_fts ON a.rowid = artists_fts.rowid

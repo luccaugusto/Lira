@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -19,6 +20,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -76,6 +81,15 @@ private fun Header(
 }
 
 @Composable
+private fun PlayButton(onClick: () -> Unit) {
+    Button(onClick = onClick) {
+        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+        Text("Play")
+    }
+}
+
+@Composable
 private fun Details(text: String) {
     Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
@@ -105,6 +119,7 @@ fun AlbumScreen(id: String, onBack: () -> Unit, onArtist: (String) -> Unit) {
                         listOfNotNull(current.year?.toString(), songCount(tracks.size), formatLength(length).takeIf { length > 0 })
                             .joinToString(" · "),
                     )
+                    if (tracks.isNotEmpty()) PlayButton { viewModel.play(null) }
                 }
             }
             itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
@@ -116,6 +131,7 @@ fun AlbumScreen(id: String, onBack: () -> Unit, onArtist: (String) -> Unit) {
                     onClick = { viewModel.play(index) },
                     number = track.trackNumber ?: (index + 1),
                     showArtist = track.artistNames != current.artistName,
+                    onAddToQueue = { viewModel.addToQueue(track) },
                 )
             }
         }
@@ -165,11 +181,16 @@ fun PlaylistScreen(id: String, onBack: () -> Unit) {
                         listOfNotNull(songCount(current.trackCount), current.durationMs?.takeIf { it > 0 }?.let(::formatLength))
                             .joinToString(" · "),
                     )
+                    if (current.trackCount > 0) PlayButton { viewModel.play(null) }
                 }
             }
             items(count = tracks.itemCount, key = tracks.itemKey { it.position }) { index ->
                 val row = tracks[index]
-                if (row != null) TrackRow(row.track, onClick = { viewModel.play(index) }) else Spacer(Modifier.height(72.dp))
+                if (row != null) {
+                    TrackRow(row.track, onClick = { viewModel.play(index) }, onAddToQueue = { viewModel.addToQueue(row.track) })
+                } else {
+                    Spacer(Modifier.height(72.dp))
+                }
             }
         }
     }

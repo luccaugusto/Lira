@@ -138,10 +138,17 @@ Each milestone ends with an APK you can install.
    - [x] Mini player above the bottom bar, full player with seek bar. Tapping a song plays its album or playlist from there; in Songs and Favourites, that song and the next 499; in Search, only that song.
    - [ ] Test on the Poco X8 Pro: notification and lock screen, Bluetooth buttons, a phone call, unplugging headphones, screen off for a long album, airplane mode mid-song.
    - Later: files ExoPlayer can't decode (e.g. WMA) fail with a message; the server-converted quality setting in milestone 5 will cover them.
-4. **Queue:**
+4. **Queue:** _code done on 2026-12-22, not yet tested on the phone._
    - The queue model with unit tests, shuffle and repeat.
    - Queue screen with drag to reorder and swipe to remove.
    - Saving the queue across restarts.
+
+   Status:
+   - [x] `PlayQueue` (pure Kotlin, unit-tested): "Next in queue" plays before "Next from", starting something new keeps the added songs, Fisher-Yates shuffle that keeps the current song, unshuffle back to source order, repeat off/all/one. Going back from an added song puts it back at the front of "Next in queue".
+   - [x] `QueueManager` owns the queue; `PlaybackService` rebuilds ExoPlayer's flat list from it (keeping the current song playing) and the queue follows the player's own song changes. ExoPlayer's shuffle is never used.
+   - [x] Database v3 (auto-migrated from v2): the queue (song ids as JSON) and the position are saved per account, restored on start, and deleted on sign-out. Songs deleted from the server are dropped on restore. A headset or Bluetooth play button with the app closed resumes the saved queue.
+   - [x] Queue screen (from the full player): drag to reorder within each part, swipe to remove, tap to play. "Add to queue" in every song's menu. Shuffle and repeat buttons on the full player; a Play button on album and playlist pages (random first song with shuffle on).
+   - [ ] Test on the Poco X8 Pro: reorder and remove while playing, shuffle on/off mid-album, repeat one/all, kill the app and reopen (queue and position come back), Bluetooth play after the app was swiped away.
 5. **Downloads:**
    - The download engine and per-song state.
    - Downloading albums, playlists and Favourites; keeping playlists in sync.

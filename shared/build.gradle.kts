@@ -44,6 +44,7 @@ kotlin {
             implementation(libs.navigation.compose)
             implementation(libs.coil.compose)
             implementation(libs.coil.network.okhttp)
+            implementation(libs.reorderable)
             api(libs.jellyfin.core)
         }
         commonTest.dependencies {

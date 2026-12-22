@@ -31,7 +31,10 @@ class AlbumViewModel(
     val artists: StateFlow<List<ArtistEntity>> = library.albumArtists(account, id).state(this, emptyList())
     val tracks: StateFlow<List<TrackEntity>> = library.albumTracks(account, id).state(this, emptyList())
 
-    fun play(index: Int) = playback.play(tracks.value, index)
+    /** Plays the song at [index], or from the start when it is null. */
+    fun play(index: Int?) = playback.play(tracks.value, index, album.value?.name ?: "Album")
+
+    fun addToQueue(track: TrackEntity) = playback.addToQueue(listOf(track))
 }
 
 class ArtistViewModel(id: String, sessionManager: SessionManager, library: LibraryRepository) : ViewModel() {
@@ -50,7 +53,10 @@ class PlaylistViewModel(
     val playlist: StateFlow<PlaylistRow?> = library.playlist(account, id).state(this, null)
     val tracks = library.playlistTracks(account, id).cachedIn(viewModelScope)
 
-    fun play(index: Int) {
-        viewModelScope.launch { playback.play(library.playlistTrackList(account, id), index) }
+    /** Plays the song at [index], or from the start when it is null. */
+    fun play(index: Int?) {
+        viewModelScope.launch { playback.play(library.playlistTrackList(account, id), index, playlist.value?.name ?: "Playlist") }
     }
+
+    fun addToQueue(track: TrackEntity) = playback.addToQueue(listOf(track))
 }

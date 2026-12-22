@@ -68,13 +68,15 @@ fun LibraryScreen(
                         ArtistRow(artist) { onArtist(artist.id) }
                     }
                     LibraryTab.Songs -> PagedList(viewModel.songs.collectAsLazyPagingItems(), { it.id }, "No songs yet.") { index, track ->
-                        TrackRow(track, onClick = { viewModel.playSongs(index, favoritesOnly = false) })
+                        TrackRow(track, onClick = { viewModel.playSongs(index, favoritesOnly = false) }, onAddToQueue = { viewModel.addToQueue(track) })
                     }
                     LibraryTab.Favourites -> PagedList(
                         viewModel.favouriteSongs.collectAsLazyPagingItems(),
                         { it.id },
                         "Songs you mark as favourite in Jellyfin show up here.",
-                    ) { index, track -> TrackRow(track, onClick = { viewModel.playSongs(index, favoritesOnly = true) }) }
+                    ) { index, track ->
+                        TrackRow(track, onClick = { viewModel.playSongs(index, favoritesOnly = true) }, onAddToQueue = { viewModel.addToQueue(track) })
+                    }
                 }
             }
         }

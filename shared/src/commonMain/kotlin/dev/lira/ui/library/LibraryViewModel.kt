@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.cachedIn
 import dev.lira.auth.SessionManager
+import dev.lira.data.db.TrackEntity
 import dev.lira.library.LibraryRepository
 import dev.lira.playback.PlaybackController
 import dev.lira.sync.SyncRunner
@@ -43,8 +44,11 @@ class LibraryViewModel(
 
     /** Plays the song at [index] of the Songs or Favourites list and a batch of the songs after it. */
     fun playSongs(index: Int, favoritesOnly: Boolean) {
-        viewModelScope.launch { playback.play(library.tracks(account, favoritesOnly, index, SONGS_TO_QUEUE)) }
+        val source = if (favoritesOnly) LibraryTab.Favourites.title else LibraryTab.Songs.title
+        viewModelScope.launch { playback.play(library.tracks(account, favoritesOnly, index, SONGS_TO_QUEUE), 0, source) }
     }
+
+    fun addToQueue(track: TrackEntity) = playback.addToQueue(listOf(track))
 
     private companion object {
         const val SONGS_TO_QUEUE = 500

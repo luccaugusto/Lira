@@ -20,14 +20,16 @@ import androidx.room.RoomDatabaseConstructor
         ArtistFts::class,
         AlbumFts::class,
         TrackFts::class,
+        PlayQueueEntity::class,
     ],
-    version = 2,
-    autoMigrations = [AutoMigration(from = 1, to = 2)],
+    version = 3,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
 )
 @ConstructedBy(AppDatabaseConstructor::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun accountDao(): AccountDao
     abstract fun libraryDao(): LibraryDao
+    abstract fun queueDao(): QueueDao
 
     companion object {
         const val FILE_NAME = "lira.db"

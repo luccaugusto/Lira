@@ -22,6 +22,8 @@ data class PlaybackState(
     val positionMs: Long = 0,
     val durationMs: Long = 0,
     val hasNext: Boolean = false,
+    val shuffle: Boolean = false,
+    val repeat: RepeatMode = RepeatMode.Off,
     /** Why playback stopped, in words for the user. */
     val error: String? = null,
 )
@@ -30,8 +32,17 @@ data class PlaybackState(
 interface PlaybackController {
     val state: StateFlow<PlaybackState>
 
-    /** Replaces what is playing with [tracks] and starts playing [startIndex]. */
-    fun play(tracks: List<TrackEntity>, startIndex: Int = 0)
+    /**
+     * Makes [tracks] the queue's source, called [sourceName] in "Next from", and starts playing [startIndex],
+     * or the first song (a random one with shuffle on) when it is null.
+     */
+    fun play(tracks: List<TrackEntity>, startIndex: Int?, sourceName: String)
+
+    /** Adds [tracks] to "Next in queue". */
+    fun addToQueue(tracks: List<TrackEntity>)
+
+    /** Plays the queue entry [uid]. */
+    fun skipTo(uid: Long)
 
     fun togglePlayPause()
 
@@ -41,4 +52,9 @@ interface PlaybackController {
     fun previous()
 
     fun seekTo(positionMs: Long)
+
+    fun toggleShuffle()
+
+    /** Off, then all, then one. */
+    fun cycleRepeat()
 }
