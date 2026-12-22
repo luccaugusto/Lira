@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Created before Application.onCreate, so crashes during start-up are recorded too. -->
+        <provider
+            android:name=".android.debug.CrashLogInstaller"
+            android:authorities="${applicationId}.crashlog-installer"
+            android:exported="false" />
+
+        <!-- Separate process, so it still opens while the crashed process dies. Also a launcher entry, to reread the last crash. -->
+        <activity
+            android:name=".android.debug.CrashLogActivity"
+            android:exported="true"
+            android:label="@string/crash_log_label"
+            android:process=":crashlog"
+            android:taskAffinity="${applicationId}.crashlog">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
