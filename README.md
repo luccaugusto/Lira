@@ -1,0 +1,41 @@
+# Lira
+
+An Android music client for Jellyfin. See [PLAN.md](PLAN.md) for the design and milestones.
+
+## Building
+
+Needs JDK 21 and the Android SDK (platform 37.2). `scripts/setup-toolchain.sh` installs both into your home folder (about 2.5–3 GB with Gradle's cache, no root needed) and `scripts/remove-toolchain.sh` removes them again.
+
+```sh
+make            # unit tests + debug APK
+make install    # build and install the debug APK on a USB-connected phone
+make release    # release APK (signed when keystore.properties is set up)
+```
+
+The Makefile points Gradle at the JDK and SDK from the setup script, whatever `JAVA_HOME` your shell exports. Override with `make LIRA_JDK_DIR=… ANDROID_SDK_DIR=…`.
+
+## Release signing
+
+Pushing a `v*` tag builds a signed APK and publishes it as a GitHub Release. The workflow needs these repository secrets:
+
+| Secret | Value |
+|---|---|
+| `LIRA_KEYSTORE_BASE64` | `base64 -w0 release.jks` |
+| `LIRA_STORE_PASSWORD` | keystore password |
+| `LIRA_KEY_ALIAS` | key alias |
+| `LIRA_KEY_PASSWORD` | key password |
+
+Create the keystore once and keep it safe; every update must be signed with the same key:
+
+```sh
+keytool -genkeypair -v -keystore release.jks -alias lira -keyalg RSA -keysize 4096 -validity 10000
+```
+
+To sign locally, create `keystore.properties` in the project root (it is git-ignored):
+
+```properties
+store_file=/absolute/path/to/release.jks
+store_password=...
+key_alias=lira
+key_password=...
+```

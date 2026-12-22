@@ -1,0 +1,71 @@
+package dev.lira.auth
+
+import dev.lira.data.db.AccountDao
+import dev.lira.data.db.ServerEntity
+import dev.lira.data.db.UserEntity
+import dev.lira.data.jellyfin.JellyfinClient
+import dev.lira.data.jellyfin.ServerReachability
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withTimeoutOrNull
+import org.jellyfin.sdk.api.client.exception.ApiClientException
+import org.jellyfin.sdk.api.client.extensions.sessionApi
+import kotlin.time.Duration.Companion.seconds
+
+sealed interface AuthState {
+    data object Loading : AuthState
+    data object SignedOut : AuthState
+    data class SignedIn(val session: Session) : AuthState
+}
+
+/** Owns the signed-in account: restoring it on start, signing in and signing out. */
+class SessionManager(
+    private val store: SessionStore,
+    private val client: JellyfinClient,
+    private val accounts: AccountDao,
+    private val reachability: ServerReachability,
+) {
+    private val _state = MutableStateFlow<AuthState>(AuthState.Loading)
+    val state: StateFlow<AuthState> = _state.asStateFlow()
+
+    suspend fun restore() {
+        val session = store.load()
+        if (session == null) {
+            _state.value = AuthState.SignedOut
+        } else {
+            client.use(session)
+            _state.value = AuthState.SignedIn(session)
+        }
+    }
+
+    suspend fun signIn(session: Session) {
+        accounts.saveAccount(
+            ServerEntity(id = session.serverId, url = session.serverUrl, name = session.serverName),
+            UserEntity(serverId = session.serverId, id = session.userId, name = session.userName),
+        )
+        store.save(session)
+        client.use(session)
+        _state.value = AuthState.SignedIn(session)
+    }
+
+    /** Ends the session on the server when it can be reached, and deletes the account's local data either way. */
+    suspend fun signOut() {
+        val session = (state.value as? AuthState.SignedIn)?.session ?: return
+        withTimeoutOrNull(SIGN_OUT_TIMEOUT) {
+            try {
+                client.api.sessionApi.reportSessionEnded()
+            } catch (_: ApiClientException) {
+            }
+        }
+        accounts.deleteAccount(session.serverId, session.userId)
+        store.clear()
+        client.clear()
+        reachability.reset()
+        _state.value = AuthState.SignedOut
+    }
+
+    private companion object {
+        val SIGN_OUT_TIMEOUT = 5.seconds
+    }
+}
