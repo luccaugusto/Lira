@@ -1,0 +1,98 @@
+package dev.lira.ui
+
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
+import dev.lira.ui.account.AccountScreen
+import dev.lira.ui.components.LibraryIcon
+import dev.lira.ui.detail.AlbumScreen
+import dev.lira.ui.detail.ArtistScreen
+import dev.lira.ui.detail.PlaylistScreen
+import dev.lira.ui.home.HomeScreen
+import dev.lira.ui.library.LibraryScreen
+import dev.lira.ui.search.SearchScreen
+import kotlinx.serialization.Serializable
+import kotlin.reflect.KClass
+
+@Serializable private data object HomeRoute
+@Serializable private data object SearchRoute
+@Serializable private data object LibraryRoute
+@Serializable private data object AccountRoute
+@Serializable private data class AlbumRoute(val id: String)
+@Serializable private data class ArtistRoute(val id: String)
+@Serializable private data class PlaylistRoute(val id: String)
+
+private class TopLevel(val route: Any, val routeClass: KClass<*>, val label: String, val icon: ImageVector)
+
+private val topLevel = listOf(
+    TopLevel(HomeRoute, HomeRoute::class, "Home", Icons.Default.Home),
+    TopLevel(SearchRoute, SearchRoute::class, "Search", Icons.Default.Search),
+    TopLevel(LibraryRoute, LibraryRoute::class, "Library", LibraryIcon),
+)
+
+/** The signed-in app: bottom navigation between Home, Search and Library, with detail pages on top. */
+@Composable
+fun MainScreen() {
+    val nav = rememberNavController()
+    val backStackEntry by nav.currentBackStackEntryAsState()
+    val destination = backStackEntry?.destination
+
+    Scaffold(
+        bottomBar = {
+            NavigationBar {
+                topLevel.forEach { item ->
+                    NavigationBarItem(
+                        selected = destination?.hierarchy?.any { it.hasRoute(item.routeClass) } == true,
+                        onClick = {
+                            nav.navigate(item.route) {
+                                popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                        icon = { Icon(item.icon, contentDescription = null) },
+                        label = { Text(item.label) },
+                    )
+                }
+            }
+        },
+    ) { padding ->
+        val onAlbum: (String) -> Unit = { nav.navigate(AlbumRoute(it)) }
+        val onArtist: (String) -> Unit = { nav.navigate(ArtistRoute(it)) }
+        val onPlaylist: (String) -> Unit = { nav.navigate(PlaylistRoute(it)) }
+        val onBack: () -> Unit = { nav.popBackStack() }
+
+        NavHost(
+            navController = nav,
+            startDestination = HomeRoute,
+            modifier = Modifier.padding(padding).consumeWindowInsets(padding),
+        ) {
+            composable<HomeRoute> { HomeScreen(onAlbum, onPlaylist, onAccount = { nav.navigate(AccountRoute) }) }
+            composable<SearchRoute> { SearchScreen(onAlbum, onArtist) }
+            composable<LibraryRoute> { LibraryScreen(onAlbum, onArtist, onPlaylist) }
+            composable<AccountRoute> { AccountScreen(onBack) }
+            composable<AlbumRoute> { AlbumScreen(it.toRoute<AlbumRoute>().id, onBack, onArtist) }
+            composable<ArtistRoute> { ArtistScreen(it.toRoute<ArtistRoute>().id, onBack, onAlbum) }
+            composable<PlaylistRoute> { PlaylistScreen(it.toRoute<PlaylistRoute>().id, onBack) }
+        }
+    }
+}

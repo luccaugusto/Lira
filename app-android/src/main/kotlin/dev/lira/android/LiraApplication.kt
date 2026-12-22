@@ -14,5 +14,6 @@ class LiraApplication : Application() {
             androidContext(this@LiraApplication)
             modules(androidModule, sharedModule)
         }
+        LibrarySyncWorker.schedule(this)
     }
 }

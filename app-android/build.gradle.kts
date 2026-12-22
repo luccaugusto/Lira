@@ -70,4 +70,5 @@ dependencies {
     implementation(libs.sqlite.bundled)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.work.runtime)
 }

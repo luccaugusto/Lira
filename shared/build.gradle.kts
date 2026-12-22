@@ -29,6 +29,7 @@ kotlin {
             implementation(libs.compose.foundation)
             implementation(libs.compose.ui)
             implementation(libs.compose.material3)
+            implementation(libs.material.icons.core)
             implementation(libs.lifecycle.viewmodel.compose)
             implementation(libs.lifecycle.runtime.compose)
             implementation(libs.kotlinx.coroutines.core)
@@ -37,6 +38,12 @@ kotlin {
             api(libs.koin.core)
             implementation(libs.koin.compose.viewmodel)
             api(libs.room.runtime)
+            implementation(libs.room.paging)
+            api(libs.paging.common)
+            implementation(libs.paging.compose)
+            implementation(libs.navigation.compose)
+            implementation(libs.coil.compose)
+            implementation(libs.coil.network.okhttp)
             api(libs.jellyfin.core)
         }
         commonTest.dependencies {

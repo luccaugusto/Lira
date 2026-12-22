@@ -1,0 +1,123 @@
+package dev.lira.ui.library
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.PrimaryScrollableTabRow
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.paging.LoadState
+import androidx.paging.compose.LazyPagingItems
+import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemKey
+import dev.lira.data.db.AlbumEntity
+import dev.lira.sync.SyncStatus
+import dev.lira.ui.components.AlbumCard
+import dev.lira.ui.components.ArtistRow
+import dev.lira.ui.components.EmptyMessage
+import dev.lira.ui.components.PlaylistListRow
+import dev.lira.ui.components.TrackRow
+import org.koin.compose.viewmodel.koinViewModel
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LibraryScreen(
+    onAlbum: (String) -> Unit,
+    onArtist: (String) -> Unit,
+    onPlaylist: (String) -> Unit,
+    viewModel: LibraryViewModel = koinViewModel(),
+) {
+    val tab by viewModel.tab.collectAsStateWithLifecycle()
+    val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
+
+    Scaffold(topBar = { TopAppBar(title = { Text("Library") }) }) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            PrimaryScrollableTabRow(selectedTabIndex = tab.ordinal, edgePadding = 8.dp) {
+                LibraryTab.entries.forEach {
+                    Tab(selected = it == tab, onClick = { viewModel.selectTab(it) }, text = { Text(it.title) })
+                }
+            }
+            PullToRefreshBox(
+                isRefreshing = syncStatus is SyncStatus.Running,
+                onRefresh = viewModel::refresh,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                when (tab) {
+                    LibraryTab.Playlists -> PagedList(viewModel.playlists.collectAsLazyPagingItems(), { it.id }, "No playlists yet.") {
+                        PlaylistListRow(it) { onPlaylist(it.id) }
+                    }
+                    LibraryTab.Albums -> AlbumGrid(viewModel.albums.collectAsLazyPagingItems(), onAlbum)
+                    LibraryTab.Artists -> PagedList(viewModel.artists.collectAsLazyPagingItems(), { it.id }, "No artists yet.") {
+                        ArtistRow(it) { onArtist(it.id) }
+                    }
+                    LibraryTab.Songs -> PagedList(viewModel.songs.collectAsLazyPagingItems(), { it.id }, "No songs yet.") {
+                        TrackRow(it)
+                    }
+                    LibraryTab.Favourites -> PagedList(
+                        viewModel.favouriteSongs.collectAsLazyPagingItems(),
+                        { it.id },
+                        "Songs you mark as favourite in Jellyfin show up here.",
+                    ) { TrackRow(it) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T : Any> PagedList(
+    items: LazyPagingItems<T>,
+    key: (T) -> String,
+    emptyText: String,
+    row: @Composable (T) -> Unit,
+) {
+    if (items.isLoaded && items.itemCount == 0) {
+        EmptyMessage(emptyText)
+        return
+    }
+    LazyColumn(Modifier.fillMaxSize(), state = rememberLazyListState(), contentPadding = PaddingValues(bottom = 16.dp)) {
+        items(count = items.itemCount, key = items.itemKey(key)) { index ->
+            val item = items[index]
+            if (item != null) row(item) else Spacer(Modifier.height(72.dp))
+        }
+    }
+}
+
+@Composable
+private fun AlbumGrid(items: LazyPagingItems<AlbumEntity>, onAlbum: (String) -> Unit) {
+    if (items.isLoaded && items.itemCount == 0) {
+        EmptyMessage("No albums yet.")
+        return
+    }
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(150.dp),
+        state = rememberLazyGridState(),
+        contentPadding = PaddingValues(8.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        items(count = items.itemCount, key = items.itemKey { it.id }) { index ->
+            val album = items[index]
+            if (album != null) AlbumCard(album, { onAlbum(album.id) }) else Spacer(Modifier.height(200.dp))
+        }
+    }
+}
+
+private val LazyPagingItems<*>.isLoaded: Boolean
+    get() = loadState.refresh is LoadState.NotLoading

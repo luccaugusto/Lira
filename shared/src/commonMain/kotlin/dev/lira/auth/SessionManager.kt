@@ -6,6 +6,7 @@ import dev.lira.data.db.UserEntity
 import dev.lira.data.jellyfin.JellyfinClient
 import dev.lira.data.jellyfin.ServerReachability
 import dev.lira.data.jellyfin.onNetwork
+import dev.lira.sync.SyncRunner
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,9 +27,12 @@ class SessionManager(
     private val client: JellyfinClient,
     private val accounts: AccountDao,
     private val reachability: ServerReachability,
+    private val syncRunner: SyncRunner,
 ) {
     private val _state = MutableStateFlow<AuthState>(AuthState.Loading)
     val state: StateFlow<AuthState> = _state.asStateFlow()
+
+    val session: Session? get() = (state.value as? AuthState.SignedIn)?.session
 
     suspend fun restore() {
         val session = store.load()
@@ -53,6 +57,7 @@ class SessionManager(
     /** Ends the session on the server when it can be reached, and deletes the account's local data either way. */
     suspend fun signOut() {
         val session = (state.value as? AuthState.SignedIn)?.session ?: return
+        syncRunner.cancel()
         withTimeoutOrNull(SIGN_OUT_TIMEOUT) {
             try {
                 onNetwork { client.api.sessionApi.reportSessionEnded() }

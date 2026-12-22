@@ -113,10 +113,18 @@ Each milestone ends with an APK you can install.
    - [x] Debug APK tested against the real server on the Poco X8 Pro.
    - [ ] First CI run on GitHub (`ci.yml`, `release.yml`) — nothing pushed yet.
    - [ ] Create the release keystore and add the `LIRA_*` repository secrets (see README).
-2. **Library:**
+2. **Library:** _code done on 2026-12-22, not yet tested on the phone._
    - Full and incremental sync.
    - Browse home, artists, albums, playlists and Favourites in paged lists.
    - Local search and cover art.
+
+   Status:
+   - [x] Database v2 (auto-migrated from v1): artists, albums, album credits, songs, playlists and their items, sync state, full-text indexes. Every row belongs to one account and is deleted with it.
+   - [x] Sync: first full load with a progress bar, then only changes since the last sync (measured on the server's clock). Favourites and playlist contents are refreshed on every sync. A weekly check removes deleted items and fetches any that were missed. Runs on app start, pull to refresh, "Sync now" and every 6 hours in the background (WorkManager).
+   - [x] Screens: Home (recently added, playlists, favourite albums), Library tabs (Playlists, Albums, Artists, Songs, Favourites), Search (offline, accent-insensitive prefix search), album, artist and playlist pages, Account page.
+   - [x] Cover art through Coil, cached on disk.
+   - [ ] Test on the Poco X8 Pro against the real server (first sync time, scrolling a big list, airplane mode).
+   - Later: server search as a fallback when online; Jellyfin marks the album-artists endpoint as deprecated, so check it still works when the server is updated.
 3. **Playback:**
    - The player service, mini player and full player.
    - Notification and lock-screen controls; headset and Bluetooth buttons.
