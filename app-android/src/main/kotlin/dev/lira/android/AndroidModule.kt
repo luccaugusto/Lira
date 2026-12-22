@@ -2,17 +2,23 @@ package dev.lira.android
 
 import android.content.Context
 import android.os.Build
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
 import androidx.room.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import dev.lira.BuildConfig
+import dev.lira.android.playback.MediaPlaybackController
 import dev.lira.auth.SessionStore
 import dev.lira.data.db.AppDatabase
+import dev.lira.playback.PlaybackController
 import kotlinx.coroutines.Dispatchers
 import org.jellyfin.sdk.createJellyfin
 import org.jellyfin.sdk.model.ClientInfo
 import org.jellyfin.sdk.model.DeviceInfo
 import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.module
+import java.io.File
 import java.util.UUID
 
 val androidModule = module {
@@ -34,7 +40,21 @@ val androidModule = module {
     }
 
     single<SessionStore> { KeystoreSessionStore(androidContext()) }
+
+    /** Recently streamed songs, so a short connection drop doesn't stop the music. Least recently used go first. */
+    single {
+        val context = androidContext()
+        SimpleCache(
+            File(context.cacheDir, "stream"),
+            LeastRecentlyUsedCacheEvictor(STREAM_CACHE_BYTES),
+            StandaloneDatabaseProvider(context),
+        )
+    }
+
+    single<PlaybackController> { MediaPlaybackController(androidContext(), get()) }
 }
+
+private const val STREAM_CACHE_BYTES = 500L * 1024 * 1024
 
 /** Jellyfin allows one session per device id, so each install gets its own instead of a hardware id. */
 private fun installationId(context: Context): String {

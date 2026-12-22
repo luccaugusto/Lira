@@ -24,6 +24,12 @@ val LibraryIcon: ImageVector = materialIcon(
         "2.5S10 13.88 10 12.5s1.12-2.5 2.5-2.5c.57 0 1.08.19 1.5.51V5h4v2zM4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6z",
 )
 
+val PauseIcon: ImageVector = materialIcon("Pause", "M6 19h4V5H6v14zm8-14v14h4V5h-4z")
+
+val SkipNextIcon: ImageVector = materialIcon("SkipNext", "M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z")
+
+val SkipPreviousIcon: ImageVector = materialIcon("SkipPrevious", "M6 6h2v12H6zm3.5 6l8.5 6V6z")
+
 private fun materialIcon(name: String, path: String) = ImageVector.Builder(
     name = name,
     defaultWidth = 24.dp,

@@ -7,6 +7,8 @@ import dev.lira.data.jellyfin.JellyfinClient
 import dev.lira.data.jellyfin.JellyfinConnector
 import dev.lira.data.jellyfin.JellyfinLibrarySource
 import dev.lira.data.jellyfin.ServerReachability
+import dev.lira.data.jellyfin.StreamUrls
+import dev.lira.playback.PlayReporter
 import dev.lira.sync.LibrarySource
 import dev.lira.sync.LibrarySync
 import dev.lira.sync.SyncRunner
@@ -18,6 +20,7 @@ import dev.lira.ui.detail.ArtistViewModel
 import dev.lira.ui.detail.PlaylistViewModel
 import dev.lira.ui.home.HomeViewModel
 import dev.lira.ui.library.LibraryViewModel
+import dev.lira.ui.player.PlayerViewModel
 import dev.lira.ui.search.SearchViewModel
 import dev.lira.ui.signin.SignInViewModel
 import org.koin.core.module.dsl.bind
@@ -26,7 +29,7 @@ import org.koin.core.module.dsl.viewModel
 import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.module
 
-/** Platform-independent bindings. The platform module must provide `Jellyfin`, `AppDatabase` and `SessionStore`. */
+/** Platform-independent bindings. The platform module must provide `Jellyfin`, `AppDatabase`, `SessionStore` and `PlaybackController`. */
 val sharedModule = module {
     single { get<AppDatabase>().accountDao() }
     single { get<AppDatabase>().libraryDao() }
@@ -39,6 +42,8 @@ val sharedModule = module {
     singleOf(::SyncRunner)
     singleOf(::LibraryRepository)
     singleOf(::Artwork)
+    singleOf(::StreamUrls)
+    singleOf(::PlayReporter)
 
     viewModelOf(::AppViewModel)
     viewModelOf(::SignInViewModel)
@@ -46,7 +51,8 @@ val sharedModule = module {
     viewModelOf(::LibraryViewModel)
     viewModelOf(::SearchViewModel)
     viewModelOf(::AccountViewModel)
-    viewModel { (id: String) -> AlbumViewModel(id, get(), get()) }
+    viewModelOf(::PlayerViewModel)
+    viewModel { (id: String) -> AlbumViewModel(id, get(), get(), get()) }
     viewModel { (id: String) -> ArtistViewModel(id, get(), get()) }
-    viewModel { (id: String) -> PlaylistViewModel(id, get(), get()) }
+    viewModel { (id: String) -> PlaylistViewModel(id, get(), get(), get()) }
 }

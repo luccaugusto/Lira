@@ -3,8 +3,10 @@ package dev.lira.ui.search
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.lira.auth.SessionManager
+import dev.lira.data.db.TrackEntity
 import dev.lira.library.LibraryRepository
 import dev.lira.library.SearchResults
+import dev.lira.playback.PlaybackController
 import dev.lira.sync.account
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -17,7 +19,11 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
-class SearchViewModel(sessionManager: SessionManager, library: LibraryRepository) : ViewModel() {
+class SearchViewModel(
+    sessionManager: SessionManager,
+    library: LibraryRepository,
+    private val playback: PlaybackController,
+) : ViewModel() {
     private val account = checkNotNull(sessionManager.session).account
 
     private val _query = MutableStateFlow("")
@@ -31,4 +37,6 @@ class SearchViewModel(sessionManager: SessionManager, library: LibraryRepository
     fun onQueryChange(value: String) {
         _query.value = value
     }
+
+    fun play(track: TrackEntity) = playback.play(listOf(track))
 }

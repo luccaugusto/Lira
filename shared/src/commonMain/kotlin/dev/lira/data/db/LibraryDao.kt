@@ -166,10 +166,19 @@ interface LibraryDao {
     @Query(
         """
         SELECT * FROM tracks WHERE serverId = :serverId AND userId = :userId AND (:favoritesOnly = 0 OR isFavorite = 1)
-        ORDER BY name
+        ORDER BY name, id
         """,
     )
     fun tracksPaged(serverId: String, userId: String, favoritesOnly: Boolean): PagingSource<Int, TrackEntity>
+
+    /** A slice of [tracksPaged], in the same order. */
+    @Query(
+        """
+        SELECT * FROM tracks WHERE serverId = :serverId AND userId = :userId AND (:favoritesOnly = 0 OR isFavorite = 1)
+        ORDER BY name, id LIMIT :limit OFFSET :offset
+        """,
+    )
+    suspend fun tracks(serverId: String, userId: String, favoritesOnly: Boolean, offset: Int, limit: Int): List<TrackEntity>
 
     @Query(
         """
@@ -268,6 +277,17 @@ interface LibraryDao {
         """,
     )
     fun playlistTracksPaged(serverId: String, userId: String, playlistId: String): PagingSource<Int, PlaylistTrackRow>
+
+    /** Every row of [playlistTracksPaged], in the same order. */
+    @Query(
+        """
+        SELECT t.* FROM playlist_items i
+        JOIN tracks t ON t.serverId = i.serverId AND t.userId = i.userId AND t.id = i.trackId
+        WHERE i.serverId = :serverId AND i.userId = :userId AND i.playlistId = :playlistId
+        ORDER BY i.position
+        """,
+    )
+    suspend fun playlistTracks(serverId: String, userId: String, playlistId: String): List<TrackEntity>
 
     @Query(
         """

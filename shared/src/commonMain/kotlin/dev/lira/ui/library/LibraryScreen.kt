@@ -60,21 +60,21 @@ fun LibraryScreen(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 when (tab) {
-                    LibraryTab.Playlists -> PagedList(viewModel.playlists.collectAsLazyPagingItems(), { it.id }, "No playlists yet.") {
-                        PlaylistListRow(it) { onPlaylist(it.id) }
+                    LibraryTab.Playlists -> PagedList(viewModel.playlists.collectAsLazyPagingItems(), { it.id }, "No playlists yet.") { _, playlist ->
+                        PlaylistListRow(playlist) { onPlaylist(playlist.id) }
                     }
                     LibraryTab.Albums -> AlbumGrid(viewModel.albums.collectAsLazyPagingItems(), onAlbum)
-                    LibraryTab.Artists -> PagedList(viewModel.artists.collectAsLazyPagingItems(), { it.id }, "No artists yet.") {
-                        ArtistRow(it) { onArtist(it.id) }
+                    LibraryTab.Artists -> PagedList(viewModel.artists.collectAsLazyPagingItems(), { it.id }, "No artists yet.") { _, artist ->
+                        ArtistRow(artist) { onArtist(artist.id) }
                     }
-                    LibraryTab.Songs -> PagedList(viewModel.songs.collectAsLazyPagingItems(), { it.id }, "No songs yet.") {
-                        TrackRow(it)
+                    LibraryTab.Songs -> PagedList(viewModel.songs.collectAsLazyPagingItems(), { it.id }, "No songs yet.") { index, track ->
+                        TrackRow(track, onClick = { viewModel.playSongs(index, favoritesOnly = false) })
                     }
                     LibraryTab.Favourites -> PagedList(
                         viewModel.favouriteSongs.collectAsLazyPagingItems(),
                         { it.id },
                         "Songs you mark as favourite in Jellyfin show up here.",
-                    ) { TrackRow(it) }
+                    ) { index, track -> TrackRow(track, onClick = { viewModel.playSongs(index, favoritesOnly = true) }) }
                 }
             }
         }
@@ -86,7 +86,7 @@ private fun <T : Any> PagedList(
     items: LazyPagingItems<T>,
     key: (T) -> String,
     emptyText: String,
-    row: @Composable (T) -> Unit,
+    row: @Composable (index: Int, item: T) -> Unit,
 ) {
     if (items.isLoaded && items.itemCount == 0) {
         EmptyMessage(emptyText)
@@ -95,7 +95,7 @@ private fun <T : Any> PagedList(
     LazyColumn(Modifier.fillMaxSize(), state = rememberLazyListState(), contentPadding = PaddingValues(bottom = 16.dp)) {
         items(count = items.itemCount, key = items.itemKey(key)) { index ->
             val item = items[index]
-            if (item != null) row(item) else Spacer(Modifier.height(72.dp))
+            if (item != null) row(index, item) else Spacer(Modifier.height(72.dp))
         }
     }
 }

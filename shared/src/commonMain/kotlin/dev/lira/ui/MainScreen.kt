@@ -1,5 +1,6 @@
 package dev.lira.ui
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -29,6 +30,8 @@ import dev.lira.ui.detail.ArtistScreen
 import dev.lira.ui.detail.PlaylistScreen
 import dev.lira.ui.home.HomeScreen
 import dev.lira.ui.library.LibraryScreen
+import dev.lira.ui.player.MiniPlayer
+import dev.lira.ui.player.NowPlayingScreen
 import dev.lira.ui.search.SearchScreen
 import kotlinx.serialization.Serializable
 import kotlin.reflect.KClass
@@ -40,6 +43,7 @@ import kotlin.reflect.KClass
 @Serializable private data class AlbumRoute(val id: String)
 @Serializable private data class ArtistRoute(val id: String)
 @Serializable private data class PlaylistRoute(val id: String)
+@Serializable private data object NowPlayingRoute
 
 private class TopLevel(val route: Any, val routeClass: KClass<*>, val label: String, val icon: ImageVector)
 
@@ -49,29 +53,36 @@ private val topLevel = listOf(
     TopLevel(LibraryRoute, LibraryRoute::class, "Library", LibraryIcon),
 )
 
-/** The signed-in app: bottom navigation between Home, Search and Library, with detail pages on top. */
+/** The signed-in app: bottom navigation between Home, Search and Library, with detail pages and the full player on top. */
 @Composable
 fun MainScreen() {
     val nav = rememberNavController()
     val backStackEntry by nav.currentBackStackEntryAsState()
     val destination = backStackEntry?.destination
 
+    val onNowPlaying = destination?.hasRoute(NowPlayingRoute::class) == true
+
     Scaffold(
         bottomBar = {
-            NavigationBar {
-                topLevel.forEach { item ->
-                    NavigationBarItem(
-                        selected = destination?.hierarchy?.any { it.hasRoute(item.routeClass) } == true,
-                        onClick = {
-                            nav.navigate(item.route) {
-                                popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        icon = { Icon(item.icon, contentDescription = null) },
-                        label = { Text(item.label) },
-                    )
+            if (!onNowPlaying) {
+                Column {
+                    MiniPlayer(onOpen = { nav.navigate(NowPlayingRoute) { launchSingleTop = true } })
+                    NavigationBar {
+                        topLevel.forEach { item ->
+                            NavigationBarItem(
+                                selected = destination?.hierarchy?.any { it.hasRoute(item.routeClass) } == true,
+                                onClick = {
+                                    nav.navigate(item.route) {
+                                        popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
+                                icon = { Icon(item.icon, contentDescription = null) },
+                                label = { Text(item.label) },
+                            )
+                        }
+                    }
                 }
             }
         },
@@ -93,6 +104,11 @@ fun MainScreen() {
             composable<AlbumRoute> { AlbumScreen(it.toRoute<AlbumRoute>().id, onBack, onArtist) }
             composable<ArtistRoute> { ArtistScreen(it.toRoute<ArtistRoute>().id, onBack, onAlbum) }
             composable<PlaylistRoute> { PlaylistScreen(it.toRoute<PlaylistRoute>().id, onBack) }
+            composable<NowPlayingRoute> {
+                NowPlayingScreen(onClose = onBack, onAlbum = { id ->
+                    nav.navigate(AlbumRoute(id)) { popUpTo<NowPlayingRoute> { inclusive = true } }
+                })
+            }
         }
     }
 }

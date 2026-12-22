@@ -113,7 +113,7 @@ Each milestone ends with an APK you can install.
    - [x] Debug APK tested against the real server on the Poco X8 Pro.
    - [ ] First CI run on GitHub (`ci.yml`, `release.yml`) — nothing pushed yet.
    - [ ] Create the release keystore and add the `LIRA_*` repository secrets (see README).
-2. **Library:** _code done on 2026-12-22, not yet tested on the phone._
+2. **Library:** _done on 2026-12-22._
    - Full and incremental sync.
    - Browse home, artists, albums, playlists and Favourites in paged lists.
    - Local search and cover art.
@@ -123,13 +123,21 @@ Each milestone ends with an APK you can install.
    - [x] Sync: first full load with a progress bar, then only changes since the last sync (measured on the server's clock). Favourites and playlist contents are refreshed on every sync. A weekly check removes deleted items and fetches any that were missed. Runs on app start, pull to refresh, "Sync now" and every 6 hours in the background (WorkManager).
    - [x] Screens: Home (recently added, playlists, favourite albums), Library tabs (Playlists, Albums, Artists, Songs, Favourites), Search (offline, accent-insensitive prefix search), album, artist and playlist pages, Account page.
    - [x] Cover art through Coil, cached on disk.
-   - [ ] Test on the Poco X8 Pro against the real server (first sync time, scrolling a big list, airplane mode).
+   - [x] Test on the Poco X8 Pro against the real server (first sync time, scrolling a big list, airplane mode).
    - Later: server search as a fallback when online; Jellyfin marks the album-artists endpoint as deprecated, so check it still works when the server is updated.
-3. **Playback:**
+3. **Playback:** _code done on 2026-12-22, not yet tested on the phone._
    - The player service, mini player and full player.
    - Notification and lock-screen controls; headset and Bluetooth buttons.
    - Handling interruptions (calls, unplugging headphones).
    - Streaming cache and play reporting to Jellyfin.
+
+   Status:
+   - [x] `PlaybackService` (Media3 `MediaSessionService` + ExoPlayer): notification, lock-screen, headset and Bluetooth controls through the media session; audio focus pauses for calls, unplugging headphones pauses. Stops when the app is swiped away while paused.
+   - [x] Streams the original file (`/Audio/{id}/stream?static=true`), with the access token in a header, through a 500 MB least-recently-used cache. The cache is cleared on sign-out.
+   - [x] Play reporting (start, progress every 10 s, pause/resume, stop). Reports that fail are dropped until offline play history exists (milestone 6).
+   - [x] Mini player above the bottom bar, full player with seek bar. Tapping a song plays its album or playlist from there; in Songs and Favourites, that song and the next 499; in Search, only that song.
+   - [ ] Test on the Poco X8 Pro: notification and lock screen, Bluetooth buttons, a phone call, unplugging headphones, screen off for a long album, airplane mode mid-song.
+   - Later: files ExoPlayer can't decode (e.g. WMA) fail with a message; the server-converted quality setting in milestone 5 will cover them.
 4. **Queue:**
    - The queue model with unit tests, shuffle and repeat.
    - Queue screen with drag to reorder and swipe to remove.

@@ -35,6 +35,10 @@ class LibraryRepository(private val dao: LibraryDao) {
     fun tracks(account: Account, favoritesOnly: Boolean = false): Flow<PagingData<TrackEntity>> =
         pager { dao.tracksPaged(account.serverId, account.userId, favoritesOnly) }
 
+    /** Up to [limit] songs of [tracks], starting at [offset]. */
+    suspend fun tracks(account: Account, favoritesOnly: Boolean, offset: Int, limit: Int): List<TrackEntity> =
+        dao.tracks(account.serverId, account.userId, favoritesOnly, offset, limit)
+
     fun playlists(account: Account): Flow<PagingData<PlaylistRow>> =
         pager { dao.playlistsPaged(account.serverId, account.userId) }
 
@@ -52,6 +56,10 @@ class LibraryRepository(private val dao: LibraryDao) {
     fun playlist(account: Account, id: String) = dao.playlist(account.serverId, account.userId, id)
     fun playlistTracks(account: Account, id: String): Flow<PagingData<PlaylistTrackRow>> =
         pager { dao.playlistTracksPaged(account.serverId, account.userId, id) }
+
+    /** The same songs as [playlistTracks], all at once. */
+    suspend fun playlistTrackList(account: Account, id: String): List<TrackEntity> =
+        dao.playlistTracks(account.serverId, account.userId, id)
 
     suspend fun search(account: Account, input: String): SearchResults {
         val match = ftsMatchQuery(input) ?: return SearchResults()

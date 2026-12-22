@@ -5,19 +5,22 @@ import androidx.lifecycle.viewModelScope
 import androidx.paging.cachedIn
 import dev.lira.auth.SessionManager
 import dev.lira.library.LibraryRepository
+import dev.lira.playback.PlaybackController
 import dev.lira.sync.SyncRunner
 import dev.lira.sync.SyncStatus
 import dev.lira.sync.account
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 enum class LibraryTab(val title: String) { Playlists("Playlists"), Albums("Albums"), Artists("Artists"), Songs("Songs"), Favourites("Favourites") }
 
 class LibraryViewModel(
     sessionManager: SessionManager,
-    library: LibraryRepository,
+    private val library: LibraryRepository,
     private val syncRunner: SyncRunner,
+    private val playback: PlaybackController,
 ) : ViewModel() {
     private val account = checkNotNull(sessionManager.session).account
 
@@ -37,4 +40,13 @@ class LibraryViewModel(
     }
 
     fun refresh() = syncRunner.request(account)
+
+    /** Plays the song at [index] of the Songs or Favourites list and a batch of the songs after it. */
+    fun playSongs(index: Int, favoritesOnly: Boolean) {
+        viewModelScope.launch { playback.play(library.tracks(account, favoritesOnly, index, SONGS_TO_QUEUE)) }
+    }
+
+    private companion object {
+        const val SONGS_TO_QUEUE = 500
+    }
 }

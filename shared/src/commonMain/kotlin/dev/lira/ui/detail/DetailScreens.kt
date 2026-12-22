@@ -111,7 +111,12 @@ fun AlbumScreen(id: String, onBack: () -> Unit, onArtist: (String) -> Unit) {
                 if (multiDisc && track.discNumber != tracks.getOrNull(index - 1)?.discNumber) {
                     SectionTitle("Disc ${track.discNumber ?: "?"}")
                 }
-                TrackRow(track, number = track.trackNumber ?: (index + 1), showArtist = track.artistNames != current.artistName)
+                TrackRow(
+                    track,
+                    onClick = { viewModel.play(index) },
+                    number = track.trackNumber ?: (index + 1),
+                    showArtist = track.artistNames != current.artistName,
+                )
             }
         }
     }
@@ -164,7 +169,7 @@ fun PlaylistScreen(id: String, onBack: () -> Unit) {
             }
             items(count = tracks.itemCount, key = tracks.itemKey { it.position }) { index ->
                 val row = tracks[index]
-                if (row != null) TrackRow(row.track) else Spacer(Modifier.height(72.dp))
+                if (row != null) TrackRow(row.track, onClick = { viewModel.play(index) }) else Spacer(Modifier.height(72.dp))
             }
         }
     }

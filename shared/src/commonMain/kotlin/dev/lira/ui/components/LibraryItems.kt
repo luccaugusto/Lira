@@ -150,8 +150,9 @@ fun PlaylistListRow(playlist: PlaylistRow, onClick: () -> Unit) {
 
 /** A song with its cover; [number] replaces the cover, as on an album's own page. */
 @Composable
-fun TrackRow(track: TrackEntity, number: Int? = null, showArtist: Boolean = true) {
+fun TrackRow(track: TrackEntity, onClick: () -> Unit, number: Int? = null, showArtist: Boolean = true) {
     ListItem(
+        onClick = onClick,
         supportingContent = if (showArtist) {
             { Text(track.artistNames, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         } else {

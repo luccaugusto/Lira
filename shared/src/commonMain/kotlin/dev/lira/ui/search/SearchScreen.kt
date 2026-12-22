@@ -71,7 +71,7 @@ fun SearchScreen(
                     }
                     if (results.tracks.isNotEmpty()) {
                         item { SectionTitle("Songs") }
-                        items(results.tracks, key = { "track-${it.id}" }) { TrackRow(it) }
+                        items(results.tracks, key = { "track-${it.id}" }) { TrackRow(it, onClick = { viewModel.play(it) }) }
                     }
                 }
             }
