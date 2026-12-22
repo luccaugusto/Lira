@@ -1,0 +1,134 @@
+# Lira — Plan
+
+An Android music client for Jellyfin that behaves like Spotify: the same queue, plain shuffle, and reliable downloads with an offline mode that actually works. A desktop version may come much later, so nothing here should rule it out.
+
+## Context
+
+- The server can be reached from anywhere, so a single server URL is enough. A second, local-network URL with automatic fallback is a later nice-to-have.
+- The library is 148 albums today and will grow into the thousands (tens of thousands of songs).
+- The server has about 20 Jellyfin users. Each person runs the app on their own phone with their own account.
+- Target phone: Poco X8 Pro (HyperOS, which kills background apps aggressively).
+
+## Stack
+
+| Concern | Choice |
+|---|---|
+| Language | Kotlin, Kotlin Multiplatform project with only the Android target turned on |
+| UI | Compose Multiplatform (Material 3) |
+| Playback | Media3 `ExoPlayer` + `MediaSessionService` |
+| Jellyfin API | `jellyfin-sdk-kotlin` (Ktor) |
+| Database | Room (KMP) with full-text search for local search |
+| Lists | Paging 3 (lists are loaded in pages from the database, so huge libraries stay fast) |
+| Background work | WorkManager (foreground workers for downloads) |
+| Dependency injection | Koin |
+| Images | Coil 3 (multiplatform) |
+| minSdk / targetSdk | 26 / latest |
+
+**For a future desktop version:** nothing under `shared/` may import `android.*`. Only the player service, the WorkManager workers and the Activity are Android-specific. On desktop the player would be replaced with mpv or VLCJ.
+
+## Architecture
+
+```
+app-android/          MediaSessionService, ExoPlayer adapter, WorkManager workers, Activity
+shared/
+  data/jellyfin       API client, auth, reachability check
+  data/db             Room: servers, users, artists, albums, tracks, playlists,
+                      downloads, queue, pending play reports
+  sync/               incremental library sync from server to database
+  playback/           queue model, shuffle, repeat (pure Kotlin, unit-tested)
+  downloads/          download engine, state machine, storage
+  ui/                 Compose screens
+```
+
+**Offline-first rule:** the UI only ever reads from the database. The network only fills the database. When the server can't be reached, every screen still works, songs that aren't downloaded are greyed out, and a "Downloaded" filter shows only what can be played. There is no separate offline mode to switch into.
+
+**Each account's data is kept separate:** all data is stored per server and per user, because favourites, playlists and play history differ between users. Signing out deletes that account's data. Switching between several accounts on one phone is supported by this layout but is not a goal for version 1.
+
+## Library sync
+
+- **First run:** load every artist, album, song and playlist into the database, in pages of about 500 items, with a progress bar.
+- **After that:** only fetch what changed since the last sync (Jellyfin's `MinDateLastSaved` filter). This runs when the app starts, when you pull to refresh, and every few hours in the background.
+- **Deletions:** a weekly lightweight check of the server's item list removes anything that was deleted on the server.
+- Search runs on the local full-text index, so it also works offline. When online it can fall back to searching the server.
+
+## Queue (same as Spotify)
+
+The queue has two parts:
+- **Next in queue:** songs you added with "Add to queue". They play first, in the order you added them, and are never shuffled.
+- **Next from: <album or playlist>:** the rest of whatever you started playing.
+
+Rules:
+- Starting a new album or playlist replaces the "Next from" part but keeps the songs you added.
+- You can drag to reorder and swipe to remove.
+- Previous restarts the current song if it's past 3 seconds; otherwise it goes to the previous song.
+- Repeat cycles through off, all, and one.
+- The queue and playback position are saved and restored after a restart or a crash.
+
+**Shuffle:**
+- Turning shuffle on keeps the current song playing and randomly reorders the rest (plain Fisher-Yates).
+- Turning it off goes back to the original order, continuing from the current song.
+- Starting something with shuffle already on picks a random first song.
+
+The app owns this queue. ExoPlayer only receives a flat, ordered list of songs, rebuilt whenever the queue changes. ExoPlayer's own shuffle is never used.
+
+## Downloads
+
+- **You download albums, playlists or Favourites as collections.** A downloaded playlist keeps itself in sync, so new songs on the server get downloaded and removed songs get cleaned up. One song can belong to several downloaded collections; its file is deleted only when no downloaded collection includes it anymore.
+- **Each song tracks its own state:** `QUEUED → DOWNLOADING → DONE | FAILED(reason)`, stored in the database.
+- **Built to survive power cuts:**
+  - files download in pieces and resume where they stopped (HTTP Range requests);
+  - each file is written to `*.part` and renamed only once its size is checked;
+  - failures are retried automatically, waiting longer each time;
+  - downloads only run when there's a network connection, with an optional Wi-Fi-only setting;
+  - 3 downloads run at a time, inside a foreground worker.
+- **Check on every app start:** the database is compared with the files on disk. Missing files are queued again, and leftover files that don't belong to anything are deleted.
+- **Cover art and metadata** are downloaded together with the songs.
+- **Quality:** the original file, or a smaller version converted by the server (Opus or AAC at 128, 192 or 320 kbps). One global setting.
+- **Storage:** files go in the app's own storage folder (`getExternalFilesDir`), so no permissions are needed. Picking an SD card is almost free to add later (`getExternalFilesDirs`) but is deferred; the Poco X8 Pro probably has no SD card slot anyway.
+- **Streaming cache:** separate from downloads, recently streamed songs are cached (Media3 `SimpleCache`, about 500 MB with the least-recently-used songs dropped first), so a short connection drop doesn't stop the music.
+- **Offline play history:** plays are recorded locally and sent to Jellyfin when the server is reachable again.
+
+## Keeping HyperOS from killing the app
+
+- Playback runs in a `MediaSessionService` foreground service, and downloads run as WorkManager foreground workers.
+- The first time you start a download, the app asks you to turn off battery optimisation for it and links to HyperOS's Autostart setting.
+
+## Distributing the app to other users
+
+- GitHub Actions builds and signs a release APK for each tag and publishes it as a GitHub Release.
+- Later, the app checks for new releases and offers the update itself, so the other ~20 users don't have to check by hand.
+
+## Milestones
+
+Each milestone ends with an APK you can install.
+
+1. **Skeleton:**
+   - KMP project, Koin, Room and the CI build that produces a signed APK.
+   - Sign-in screen: server URL, then username/password or Quick Connect.
+   - The sign-in session is stored securely, plus the server reachability check.
+2. **Library:**
+   - Full and incremental sync.
+   - Browse home, artists, albums, playlists and Favourites in paged lists.
+   - Local search and cover art.
+3. **Playback:**
+   - The player service, mini player and full player.
+   - Notification and lock-screen controls; headset and Bluetooth buttons.
+   - Handling interruptions (calls, unplugging headphones).
+   - Streaming cache and play reporting to Jellyfin.
+4. **Queue:**
+   - The queue model with unit tests, shuffle and repeat.
+   - Queue screen with drag to reorder and swipe to remove.
+   - Saving the queue across restarts.
+5. **Downloads:**
+   - The download engine and per-song state.
+   - Downloading albums, playlists and Favourites; keeping playlists in sync.
+   - Progress shown in the UI, a storage screen, the quality setting and the start-up file check.
+6. **Offline mode:**
+   - The "Downloaded" filter and greying out unplayable songs.
+   - Offline play history.
+   - Test runs: airplane mode, killing the app during downloads, server down, server URL changed.
+7. **Polish:**
+   - Liking and unliking songs, editing playlists.
+   - Gapless playback and ReplayGain.
+   - Offering app updates from inside the app.
+   - Android Auto (optional).
