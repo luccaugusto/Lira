@@ -28,6 +28,7 @@ import dev.lira.sync.LibrarySource
 import dev.lira.sync.LibrarySync
 import dev.lira.sync.SyncRunner
 import dev.lira.ui.AppViewModel
+import dev.lira.ui.MainViewModel
 import dev.lira.ui.account.AccountViewModel
 import dev.lira.ui.detail.AlbumViewModel
 import dev.lira.ui.detail.ArtistViewModel
@@ -87,6 +88,7 @@ val sharedModule = module {
     singleOf(::Downloads) { createdAtStart() }
 
     viewModelOf(::AppViewModel)
+    viewModelOf(::MainViewModel)
     viewModelOf(::SignInViewModel)
     viewModelOf(::HomeViewModel)
     viewModelOf(::LibraryViewModel)

@@ -19,19 +19,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.lira.data.db.DownloadState
 import dev.lira.downloads.CollectionStatus
-import dev.lira.downloads.Downloads
-import dev.lira.playback.Playability
-import kotlinx.coroutines.launch
-import org.koin.compose.koinInject
 
 /** Downloads a collection, or removes its download after asking; a ring shows how much of it is on the phone. */
 @Composable
@@ -75,10 +69,9 @@ fun ConfirmRemoveDownload(onConfirm: () -> Unit, onDismiss: () -> Unit) {
 
 /** A song's download state, for the end of its row; nothing when it isn't downloaded. */
 @Composable
-fun TrackDownloadIndicator(trackId: String) {
-    val states by koinInject<Downloads>().states.collectAsStateWithLifecycle()
+fun TrackDownloadIndicator(state: DownloadState?) {
     val modifier = Modifier.size(16.dp)
-    when (states[trackId]) {
+    when (state) {
         DownloadState.Done -> Icon(DownloadedIcon, contentDescription = "Downloaded", tint = MaterialTheme.colorScheme.primary, modifier = modifier)
         DownloadState.Downloading -> CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp)
         DownloadState.Queued -> Icon(DownloadIcon, contentDescription = "Waiting to download", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = modifier)
@@ -87,18 +80,9 @@ fun TrackDownloadIndicator(trackId: String) {
     }
 }
 
-/** Whether the song can be played right now; see [Playability]. */
-@Composable
-fun isPlayable(trackId: String): Boolean {
-    val offlinePlayable by koinInject<Playability>().offlinePlayable.collectAsStateWithLifecycle()
-    return offlinePlayable?.contains(trackId) ?: true
-}
-
-/** A strip saying the app is offline; nothing while online. */
+/** A strip saying the app is offline. */
 @Composable
 fun OfflineBar() {
-    val online by koinInject<Playability>().online.collectAsStateWithLifecycle()
-    if (online) return
     Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
         Text(
             "Offline: only downloaded songs can play",
@@ -112,14 +96,9 @@ fun OfflineBar() {
 
 /** Asked once, after the first download: phones that stop background work would stop downloads too. */
 @Composable
-fun BackgroundAccessPrompt() {
-    val downloads = koinInject<Downloads>()
-    val ask by downloads.askForBackground.collectAsStateWithLifecycle()
-    if (!ask) return
-    val scope = rememberCoroutineScope()
-    val done: () -> Unit = { scope.launch { downloads.backgroundPromptDone() } }
+fun BackgroundAccessPrompt(onAllow: () -> Unit, onAutostartSettings: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
-        onDismissRequest = done,
+        onDismissRequest = onDismiss,
         title = { Text("Keep downloads going") },
         text = {
             Column {
@@ -127,16 +106,13 @@ fun BackgroundAccessPrompt() {
                     "Your phone may stop downloads while Lira is in the background. Allow Lira to run without battery " +
                         "restrictions. On Xiaomi phones, also turn on Autostart for Lira.",
                 )
-                TextButton(onClick = { downloads.openAutostartSettings() }) { Text("Autostart settings") }
+                TextButton(onClick = onAutostartSettings) { Text("Autostart settings") }
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                downloads.requestUnrestricted()
-                done()
-            }) { Text("Allow") }
+            TextButton(onClick = onAllow) { Text("Allow") }
         },
-        dismissButton = { TextButton(onClick = done) { Text("Not now") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Not now") } },
     )
 }
 

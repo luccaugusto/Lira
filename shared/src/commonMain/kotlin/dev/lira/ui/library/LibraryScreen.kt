@@ -58,6 +58,7 @@ fun LibraryScreen(
     val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
     val favouritesDownload by viewModel.favouritesDownload.collectAsStateWithLifecycle()
     val downloadedOnly by viewModel.downloadedOnly.collectAsStateWithLifecycle()
+    val trackStatus by viewModel.trackStatus.collectAsStateWithLifecycle()
 
     Scaffold(topBar = { TopAppBar(title = { Text("Library") }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
@@ -108,7 +109,7 @@ fun LibraryScreen(
                         { it.id },
                         emptyText,
                     ) { index, track ->
-                        TrackRow(track, onClick = { viewModel.playSongs(index, favoritesOnly = false) }, onAddToQueue = { viewModel.addToQueue(track) })
+                        TrackRow(track, trackStatus.playable(track.id), trackStatus.state(track.id), onClick = { viewModel.playSongs(index, favoritesOnly = false) }, onAddToQueue = { viewModel.addToQueue(track) })
                     }
                     LibraryTab.Favourites -> PagedList(
                         viewModel.favouriteSongs.collectAsLazyPagingItems(),
@@ -116,7 +117,7 @@ fun LibraryScreen(
                         emptyText,
                         header = { FavouritesDownload(favouritesDownload, viewModel::downloadFavourites) },
                     ) { index, track ->
-                        TrackRow(track, onClick = { viewModel.playSongs(index, favoritesOnly = true) }, onAddToQueue = { viewModel.addToQueue(track) })
+                        TrackRow(track, trackStatus.playable(track.id), trackStatus.state(track.id), onClick = { viewModel.playSongs(index, favoritesOnly = true) }, onAddToQueue = { viewModel.addToQueue(track) })
                     }
                 }
             }

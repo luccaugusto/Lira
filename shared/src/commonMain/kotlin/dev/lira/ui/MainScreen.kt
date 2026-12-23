@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -38,6 +39,7 @@ import dev.lira.ui.player.NowPlayingScreen
 import dev.lira.ui.player.QueueScreen
 import dev.lira.ui.search.SearchScreen
 import kotlinx.serialization.Serializable
+import org.koin.compose.viewmodel.koinViewModel
 import kotlin.reflect.KClass
 
 @Serializable private data object HomeRoute
@@ -61,12 +63,20 @@ private val topLevel = listOf(
 
 /** The signed-in app: bottom navigation between Home, Search and Library, with detail pages and the full player on top. */
 @Composable
-fun MainScreen() {
+fun MainScreen(viewModel: MainViewModel = koinViewModel()) {
     val nav = rememberNavController()
     val backStackEntry by nav.currentBackStackEntryAsState()
     val destination = backStackEntry?.destination
+    val online by viewModel.online.collectAsStateWithLifecycle()
+    val askForBackground by viewModel.askForBackground.collectAsStateWithLifecycle()
 
-    BackgroundAccessPrompt()
+    if (askForBackground) {
+        BackgroundAccessPrompt(
+            onAllow = viewModel::allowBackground,
+            onAutostartSettings = viewModel::openAutostartSettings,
+            onDismiss = viewModel::backgroundPromptDone,
+        )
+    }
 
     val fullScreen = destination?.hasRoute(NowPlayingRoute::class) == true || destination?.hasRoute(QueueRoute::class) == true
 
@@ -74,7 +84,7 @@ fun MainScreen() {
         bottomBar = {
             if (!fullScreen) {
                 Column {
-                    OfflineBar()
+                    if (!online) OfflineBar()
                     MiniPlayer(onOpen = { nav.navigate(NowPlayingRoute) { launchSingleTop = true } })
                     NavigationBar {
                         topLevel.forEach { item ->

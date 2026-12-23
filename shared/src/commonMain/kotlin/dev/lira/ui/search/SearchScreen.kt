@@ -37,6 +37,7 @@ fun SearchScreen(
 ) {
     val query by viewModel.query.collectAsStateWithLifecycle()
     val results by viewModel.results.collectAsStateWithLifecycle()
+    val trackStatus by viewModel.trackStatus.collectAsStateWithLifecycle()
 
     Scaffold { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
@@ -71,7 +72,7 @@ fun SearchScreen(
                     }
                     if (results.tracks.isNotEmpty()) {
                         item { SectionTitle("Songs") }
-                        items(results.tracks, key = { "track-${it.id}" }) { TrackRow(it, onClick = { viewModel.play(it) }, onAddToQueue = { viewModel.addToQueue(it) }) }
+                        items(results.tracks, key = { "track-${it.id}" }) { TrackRow(it, trackStatus.playable(it.id), trackStatus.state(it.id), onClick = { viewModel.play(it) }, onAddToQueue = { viewModel.addToQueue(it) }) }
                     }
                 }
             }

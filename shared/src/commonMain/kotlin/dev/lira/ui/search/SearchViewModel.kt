@@ -6,7 +6,9 @@ import dev.lira.auth.account
 import dev.lira.data.db.TrackEntity
 import dev.lira.library.LibraryRepository
 import dev.lira.library.SearchResults
+import dev.lira.playback.Playability
 import dev.lira.playback.PlaybackController
+import dev.lira.playback.TrackStatus
 import dev.lira.ui.stateIn
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -21,8 +23,10 @@ class SearchViewModel(
     sessionManager: SessionManager,
     library: LibraryRepository,
     private val playback: PlaybackController,
+    playability: Playability,
 ) : ViewModel() {
     private val account = checkNotNull(sessionManager.session).account
+    val trackStatus: StateFlow<TrackStatus> = playability.trackStatus
 
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()

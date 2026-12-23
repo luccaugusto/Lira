@@ -13,7 +13,9 @@ import dev.lira.data.db.TrackEntity
 import dev.lira.downloads.CollectionStatus
 import dev.lira.downloads.Downloads
 import dev.lira.library.LibraryRepository
+import dev.lira.playback.Playability
 import dev.lira.playback.PlaybackController
+import dev.lira.playback.TrackStatus
 import dev.lira.ui.stateIn
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -25,8 +27,10 @@ abstract class CollectionViewModel(
     sessionManager: SessionManager,
     protected val playback: PlaybackController,
     private val downloads: Downloads,
+    playability: Playability,
 ) : ViewModel() {
     protected val account = checkNotNull(sessionManager.session).account
+    val trackStatus: StateFlow<TrackStatus> = playability.trackStatus
     val download: StateFlow<CollectionStatus?> = downloads.status(account, kind, id).stateIn(this, null)
 
     fun addToQueue(track: TrackEntity) = playback.addToQueue(listOf(track))
@@ -42,7 +46,8 @@ class AlbumViewModel(
     library: LibraryRepository,
     playback: PlaybackController,
     downloads: Downloads,
-) : CollectionViewModel(CollectionKind.Album, id, sessionManager, playback, downloads) {
+    playability: Playability,
+) : CollectionViewModel(CollectionKind.Album, id, sessionManager, playback, downloads, playability) {
     val album: StateFlow<AlbumEntity?> = library.album(account, id).stateIn(this, null)
     val artists: StateFlow<List<ArtistEntity>> = library.albumArtists(account, id).stateIn(this, emptyList())
     val tracks: StateFlow<List<TrackEntity>> = library.albumTracks(account, id).stateIn(this, emptyList())
@@ -63,7 +68,8 @@ class PlaylistViewModel(
     private val library: LibraryRepository,
     playback: PlaybackController,
     downloads: Downloads,
-) : CollectionViewModel(CollectionKind.Playlist, id, sessionManager, playback, downloads) {
+    playability: Playability,
+) : CollectionViewModel(CollectionKind.Playlist, id, sessionManager, playback, downloads, playability) {
     val playlist: StateFlow<PlaylistRow?> = library.playlist(account, id).stateIn(this, null)
     val tracks = library.playlistTracks(account, id).cachedIn(viewModelScope)
 

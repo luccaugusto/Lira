@@ -103,6 +103,7 @@ fun AlbumScreen(id: String, onBack: () -> Unit, onArtist: (String) -> Unit) {
     val artists by viewModel.artists.collectAsStateWithLifecycle()
     val tracks by viewModel.tracks.collectAsStateWithLifecycle()
     val download by viewModel.download.collectAsStateWithLifecycle()
+    val trackStatus by viewModel.trackStatus.collectAsStateWithLifecycle()
 
     BackScaffold(onBack = onBack) { padding ->
         val current = album ?: return@BackScaffold
@@ -131,6 +132,8 @@ fun AlbumScreen(id: String, onBack: () -> Unit, onArtist: (String) -> Unit) {
                 }
                 TrackRow(
                     track,
+                    trackStatus.playable(track.id),
+                    trackStatus.state(track.id),
                     onClick = { viewModel.play(index) },
                     number = track.trackNumber ?: (index + 1),
                     showArtist = track.artistNames != current.artistName,
@@ -173,6 +176,7 @@ fun ArtistScreen(id: String, onBack: () -> Unit, onAlbum: (String) -> Unit) {
 fun PlaylistScreen(id: String, onBack: () -> Unit) {
     val viewModel = koinViewModel<PlaylistViewModel>(key = "playlist-$id") { parametersOf(id) }
     val playlist by viewModel.playlist.collectAsStateWithLifecycle()
+    val trackStatus by viewModel.trackStatus.collectAsStateWithLifecycle()
     val tracks = viewModel.tracks.collectAsLazyPagingItems()
     val download by viewModel.download.collectAsStateWithLifecycle()
 
@@ -191,7 +195,7 @@ fun PlaylistScreen(id: String, onBack: () -> Unit) {
             items(count = tracks.itemCount, key = tracks.itemKey { it.position }) { index ->
                 val row = tracks[index]
                 if (row != null) {
-                    TrackRow(row.track, onClick = { viewModel.play(index) }, onAddToQueue = { viewModel.addToQueue(row.track) })
+                    TrackRow(row.track, trackStatus.playable(row.track.id), trackStatus.state(row.track.id), onClick = { viewModel.play(index) }, onAddToQueue = { viewModel.addToQueue(row.track) })
                 } else {
                     Spacer(Modifier.height(72.dp))
                 }

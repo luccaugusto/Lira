@@ -10,7 +10,9 @@ import dev.lira.data.db.TrackEntity
 import dev.lira.downloads.CollectionStatus
 import dev.lira.downloads.Downloads
 import dev.lira.library.LibraryRepository
+import dev.lira.playback.Playability
 import dev.lira.playback.PlaybackController
+import dev.lira.playback.TrackStatus
 import dev.lira.sync.SyncRunner
 import dev.lira.sync.SyncStatus
 import dev.lira.ui.stateIn
@@ -38,8 +40,10 @@ class LibraryViewModel(
     private val syncRunner: SyncRunner,
     private val playback: PlaybackController,
     private val downloads: Downloads,
+    playability: Playability,
 ) : ViewModel() {
     private val account = checkNotNull(sessionManager.session).account
+    val trackStatus: StateFlow<TrackStatus> = playability.trackStatus
 
     private val _tab = MutableStateFlow(LibraryTab.Playlists)
     val tab: StateFlow<LibraryTab> = _tab.asStateFlow()

@@ -46,6 +46,7 @@ import coil3.compose.AsyncImage
 import dev.lira.data.db.AlbumEntity
 import dev.lira.data.db.ArtistEntity
 import dev.lira.data.db.PlaylistRow
+import dev.lira.data.db.DownloadState
 import dev.lira.data.db.TrackEntity
 import dev.lira.data.jellyfin.Artwork
 import org.koin.compose.koinInject
@@ -163,12 +164,13 @@ fun PlaylistListRow(playlist: PlaylistRow, onClick: () -> Unit) {
 @Composable
 fun TrackRow(
     track: TrackEntity,
+    playable: Boolean,
+    downloadState: DownloadState?,
     onClick: () -> Unit,
     number: Int? = null,
     showArtist: Boolean = true,
     onAddToQueue: (() -> Unit)? = null,
 ) {
-    val playable = isPlayable(track.id)
     ListItem(
         onClick = onClick,
         enabled = playable,
@@ -191,7 +193,7 @@ fun TrackRow(
         },
         trailingContent = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TrackDownloadIndicator(track.id)
+                TrackDownloadIndicator(downloadState)
                 if (track.isFavorite) {
                     Icon(
                         Icons.Default.Favorite,
