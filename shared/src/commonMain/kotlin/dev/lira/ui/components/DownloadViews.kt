@@ -2,6 +2,8 @@ package dev.lira.ui.components
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
@@ -10,6 +12,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -20,11 +23,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.lira.data.db.DownloadState
 import dev.lira.downloads.CollectionStatus
 import dev.lira.downloads.Downloads
+import dev.lira.playback.Playability
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 
@@ -80,6 +85,29 @@ fun TrackDownloadIndicator(trackId: String) {
         DownloadState.Queued -> Icon(DownloadIcon, contentDescription = "Waiting to download", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = modifier)
         DownloadState.Failed -> Icon(Icons.Default.Warning, contentDescription = "Download failed", tint = MaterialTheme.colorScheme.error, modifier = modifier)
         null -> Unit
+    }
+}
+
+/** Whether the song can be played right now; see [Playability]. */
+@Composable
+fun isPlayable(trackId: String): Boolean {
+    val offlinePlayable by koinInject<Playability>().offlinePlayable.collectAsStateWithLifecycle()
+    return offlinePlayable?.contains(trackId) ?: true
+}
+
+/** A strip saying the app is offline; nothing while online. */
+@Composable
+fun OfflineBar() {
+    val online by koinInject<Playability>().online.collectAsStateWithLifecycle()
+    if (online) return
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
+        Text(
+            "Offline: only downloaded songs can play",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        )
     }
 }
 

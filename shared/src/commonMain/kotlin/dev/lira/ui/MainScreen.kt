@@ -26,6 +26,7 @@ import androidx.navigation.toRoute
 import dev.lira.ui.account.AccountScreen
 import dev.lira.ui.components.BackgroundAccessPrompt
 import dev.lira.ui.components.LibraryIcon
+import dev.lira.ui.components.OfflineBar
 import dev.lira.ui.detail.AlbumScreen
 import dev.lira.ui.detail.ArtistScreen
 import dev.lira.ui.detail.PlaylistScreen
@@ -73,6 +74,7 @@ fun MainScreen() {
         bottomBar = {
             if (!fullScreen) {
                 Column {
+                    OfflineBar()
                     MiniPlayer(onOpen = { nav.navigate(NowPlayingRoute) { launchSingleTop = true } })
                     NavigationBar {
                         topLevel.forEach { item ->

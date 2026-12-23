@@ -6,12 +6,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
@@ -51,6 +57,7 @@ fun LibraryScreen(
     val tab by viewModel.tab.collectAsStateWithLifecycle()
     val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
     val favouritesDownload by viewModel.favouritesDownload.collectAsStateWithLifecycle()
+    val downloadedOnly by viewModel.downloadedOnly.collectAsStateWithLifecycle()
 
     Scaffold(topBar = { TopAppBar(title = { Text("Library") }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
@@ -59,26 +66,53 @@ fun LibraryScreen(
                     Tab(selected = it == tab, onClick = { viewModel.selectTab(it) }, text = { Text(it.title) })
                 }
             }
+            FilterChip(
+                selected = downloadedOnly,
+                onClick = { viewModel.setDownloadedOnly(!downloadedOnly) },
+                label = { Text("Downloaded") },
+                leadingIcon = if (downloadedOnly) {
+                    { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize)) }
+                } else {
+                    null
+                },
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
             PullToRefreshBox(
                 isRefreshing = syncStatus is SyncStatus.Running,
                 onRefresh = viewModel::refresh,
                 modifier = Modifier.fillMaxSize(),
             ) {
                 when (tab) {
-                    LibraryTab.Playlists -> PagedList(viewModel.playlists.collectAsLazyPagingItems(), { it.id }, "No playlists yet.") { _, playlist ->
+                    LibraryTab.Playlists -> PagedList(
+                        viewModel.playlists.collectAsLazyPagingItems(),
+                        { it.id },
+                        if (downloadedOnly) NothingDownloaded else "No playlists yet.",
+                    ) { _, playlist ->
                         PlaylistListRow(playlist) { onPlaylist(playlist.id) }
                     }
-                    LibraryTab.Albums -> AlbumGrid(viewModel.albums.collectAsLazyPagingItems(), onAlbum)
-                    LibraryTab.Artists -> PagedList(viewModel.artists.collectAsLazyPagingItems(), { it.id }, "No artists yet.") { _, artist ->
+                    LibraryTab.Albums -> AlbumGrid(
+                        viewModel.albums.collectAsLazyPagingItems(),
+                        if (downloadedOnly) NothingDownloaded else "No albums yet.",
+                        onAlbum,
+                    )
+                    LibraryTab.Artists -> PagedList(
+                        viewModel.artists.collectAsLazyPagingItems(),
+                        { it.id },
+                        if (downloadedOnly) NothingDownloaded else "No artists yet.",
+                    ) { _, artist ->
                         ArtistRow(artist) { onArtist(artist.id) }
                     }
-                    LibraryTab.Songs -> PagedList(viewModel.songs.collectAsLazyPagingItems(), { it.id }, "No songs yet.") { index, track ->
+                    LibraryTab.Songs -> PagedList(
+                        viewModel.songs.collectAsLazyPagingItems(),
+                        { it.id },
+                        if (downloadedOnly) NothingDownloaded else "No songs yet.",
+                    ) { index, track ->
                         TrackRow(track, onClick = { viewModel.playSongs(index, favoritesOnly = false) }, onAddToQueue = { viewModel.addToQueue(track) })
                     }
                     LibraryTab.Favourites -> PagedList(
                         viewModel.favouriteSongs.collectAsLazyPagingItems(),
                         { it.id },
-                        "Songs you mark as favourite in Jellyfin show up here.",
+                        if (downloadedOnly) "No downloaded favourites." else "Songs you mark as favourite in Jellyfin show up here.",
                         header = { FavouritesDownload(favouritesDownload, viewModel::downloadFavourites) },
                     ) { index, track ->
                         TrackRow(track, onClick = { viewModel.playSongs(index, favoritesOnly = true) }, onAddToQueue = { viewModel.addToQueue(track) })
@@ -119,9 +153,9 @@ private fun FavouritesDownload(status: CollectionStatus?, onDownload: (Boolean) 
 }
 
 @Composable
-private fun AlbumGrid(items: LazyPagingItems<AlbumEntity>, onAlbum: (String) -> Unit) {
+private fun AlbumGrid(items: LazyPagingItems<AlbumEntity>, emptyText: String, onAlbum: (String) -> Unit) {
     if (items.isLoaded && items.itemCount == 0) {
-        EmptyMessage("No albums yet.")
+        EmptyMessage(emptyText)
         return
     }
     LazyVerticalGrid(
@@ -136,6 +170,8 @@ private fun AlbumGrid(items: LazyPagingItems<AlbumEntity>, onAlbum: (String) -> 
         }
     }
 }
+
+private const val NothingDownloaded = "Nothing downloaded here yet. Download albums and playlists from their pages."
 
 private val LazyPagingItems<*>.isLoaded: Boolean
     get() = loadState.refresh is LoadState.NotLoading

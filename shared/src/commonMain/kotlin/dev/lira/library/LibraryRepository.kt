@@ -26,21 +26,23 @@ class LibraryRepository(private val dao: LibraryDao) {
 
     fun counts(account: Account) = dao.counts(account.serverId, account.userId)
 
-    fun artists(account: Account, favoritesOnly: Boolean = false): Flow<PagingData<ArtistEntity>> =
-        pager { dao.artistsPaged(account.serverId, account.userId, favoritesOnly) }
+    // With downloadedOnly, only what has a downloaded song: albums, artists and playlists with at least one.
 
-    fun albums(account: Account, favoritesOnly: Boolean = false): Flow<PagingData<AlbumEntity>> =
-        pager { dao.albumsPaged(account.serverId, account.userId, favoritesOnly) }
+    fun artists(account: Account, favoritesOnly: Boolean = false, downloadedOnly: Boolean = false): Flow<PagingData<ArtistEntity>> =
+        pager { dao.artistsPaged(account.serverId, account.userId, favoritesOnly, downloadedOnly) }
 
-    fun tracks(account: Account, favoritesOnly: Boolean = false): Flow<PagingData<TrackEntity>> =
-        pager { dao.tracksPaged(account.serverId, account.userId, favoritesOnly) }
+    fun albums(account: Account, favoritesOnly: Boolean = false, downloadedOnly: Boolean = false): Flow<PagingData<AlbumEntity>> =
+        pager { dao.albumsPaged(account.serverId, account.userId, favoritesOnly, downloadedOnly) }
+
+    fun tracks(account: Account, favoritesOnly: Boolean = false, downloadedOnly: Boolean = false): Flow<PagingData<TrackEntity>> =
+        pager { dao.tracksPaged(account.serverId, account.userId, favoritesOnly, downloadedOnly) }
 
     /** Up to [limit] songs of [tracks], starting at [offset]. */
-    suspend fun tracks(account: Account, favoritesOnly: Boolean, offset: Int, limit: Int): List<TrackEntity> =
-        dao.tracks(account.serverId, account.userId, favoritesOnly, offset, limit)
+    suspend fun tracks(account: Account, favoritesOnly: Boolean, downloadedOnly: Boolean, offset: Int, limit: Int): List<TrackEntity> =
+        dao.tracks(account.serverId, account.userId, favoritesOnly, downloadedOnly, offset, limit)
 
-    fun playlists(account: Account): Flow<PagingData<PlaylistRow>> =
-        pager { dao.playlistsPaged(account.serverId, account.userId) }
+    fun playlists(account: Account, downloadedOnly: Boolean = false): Flow<PagingData<PlaylistRow>> =
+        pager { dao.playlistsPaged(account.serverId, account.userId, downloadedOnly) }
 
     fun recentAlbums(account: Account, limit: Int) = dao.recentAlbums(account.serverId, account.userId, limit)
     fun favoriteAlbums(account: Account, limit: Int) = dao.favoriteAlbums(account.serverId, account.userId, limit)

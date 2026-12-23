@@ -35,10 +35,11 @@ interface PlaybackController {
     /**
      * Makes [tracks] the queue's source, called [sourceName] in "Next from", and starts playing [startIndex],
      * or the first song (a random one with shuffle on) when it is null.
+     * Songs that can't play right now (see [Playability]) are left out; nothing plays when [startIndex]'s can't.
      */
     fun play(tracks: List<TrackEntity>, startIndex: Int?, sourceName: String)
 
-    /** Adds [tracks] to "Next in queue". */
+    /** Adds the songs of [tracks] that can play right now to "Next in queue". */
     fun addToQueue(tracks: List<TrackEntity>)
 
     /** Plays the queue entry [uid]. */

@@ -54,6 +54,16 @@ class SessionManager(
         _state.value = AuthState.SignedIn(session)
     }
 
+    /** Points the signed-in account at the server's new address, keeping all its data. */
+    suspend fun changeServerUrl(url: String) {
+        val session = session ?: return
+        val updated = session.copy(serverUrl = url)
+        accounts.upsertServer(ServerEntity(id = updated.serverId, url = url, name = updated.serverName))
+        store.save(updated)
+        client.use(updated)
+        _state.value = AuthState.SignedIn(updated)
+    }
+
     /** Ends the session on the server when it can be reached, and deletes the account's local data either way. */
     suspend fun signOut() {
         val session = (state.value as? AuthState.SignedIn)?.session ?: return

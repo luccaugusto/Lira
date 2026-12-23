@@ -8,6 +8,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
@@ -32,6 +33,7 @@ import dev.lira.data.jellyfin.StreamUrls
 import dev.lira.downloads.Downloads
 import dev.lira.playback.PlayQueue
 import dev.lira.playback.PlayReporter
+import dev.lira.playback.Playability
 import dev.lira.playback.QueueEntry
 import dev.lira.playback.QueueManager
 import dev.lira.playback.RepeatMode
@@ -62,6 +64,7 @@ class PlaybackService : MediaSessionService(), KoinComponent {
     private val queue: QueueManager by inject()
     private val artwork: Artwork by inject()
     private val downloads: Downloads by inject()
+    private val playability: Playability by inject()
 
     // Immediate, so a queue change is on the player before any command sent after it.
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -97,6 +100,18 @@ class PlaybackService : MediaSessionService(), KoinComponent {
 
         player.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) = report(player)
+
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) reporter.ended(oldPosition.positionMs)
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) reporter.ended(player.currentPosition)
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                if (error.errorCode in IO_ERRORS) scope.launch { skipOfflineSongs(player) }
+            }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 mediaItem?.mediaId?.toLongOrNull()?.let(queue::moveTo)
@@ -141,7 +156,7 @@ class PlaybackService : MediaSessionService(), KoinComponent {
 
     override fun onDestroy() {
         session?.run {
-            reporter.update(trackId = null, positionMs = player.currentPosition, isPaused = true)
+            reporter.update(trackId = null, positionMs = player.currentPosition, durationMs = null, isPaused = true)
             if (player.currentMediaItem != null) queue.savePosition(player.currentPosition)
             player.release()
             release()
@@ -156,8 +171,25 @@ class PlaybackService : MediaSessionService(), KoinComponent {
         reporter.update(
             trackId = player.currentMediaItem?.trackId?.takeIf { active },
             positionMs = player.currentPosition,
+            durationMs = player.duration.takeIf { it != C.TIME_UNSET } ?: player.mediaMetadata.durationMs,
             isPaused = !player.playWhenReady,
         )
+    }
+
+    /**
+     * A song failed to load. When that's because the app is offline, playback goes on with the next downloaded song,
+     * as if the ones in between weren't in the queue; otherwise the error stays for the user to see.
+     */
+    private suspend fun skipOfflineSongs(player: Player) {
+        if (playability.checkOnline()) return
+        val queue = queue.queue.value
+        val flat = queue.flat
+        val after = flat.drop(queue.currentIndex + 1)
+        val before = if (queue.repeat == RepeatMode.All) flat.take(queue.currentIndex) else emptyList()
+        val next = (after + before).firstOrNull { playability.isDownloaded(it.item.id) } ?: return
+        this.queue.moveTo(next.uid)
+        player.prepare()
+        player.play()
     }
 
     /** Makes the player's song list match [queue], without interrupting the current song when it stays current. */
@@ -267,6 +299,9 @@ class PlaybackService : MediaSessionService(), KoinComponent {
         val PROGRESS_TICK = 5.seconds
         const val ARTWORK_PX = 512
         const val EXTRA_TRACK_ID = "lira.trackId"
+
+        /** Loading errors: no connection, timeouts, HTTP errors, unreadable files. */
+        val IO_ERRORS = 2000..2999
 
         val MediaItem.trackId: String? get() = mediaMetadata.extras?.getString(EXTRA_TRACK_ID)
 

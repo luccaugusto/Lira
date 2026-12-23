@@ -150,35 +150,52 @@ interface LibraryDao {
         SELECT * FROM artists a WHERE a.serverId = :serverId AND a.userId = :userId
             AND EXISTS (SELECT 1 FROM album_artists x WHERE x.serverId = a.serverId AND x.userId = a.userId AND x.artistId = a.id)
             AND (:favoritesOnly = 0 OR a.isFavorite = 1)
+            AND (:downloadedOnly = 0 OR EXISTS (
+                SELECT 1 FROM album_artists x
+                JOIN tracks t ON t.serverId = x.serverId AND t.userId = x.userId AND t.albumId = x.albumId
+                JOIN downloads d ON d.serverId = t.serverId AND d.userId = t.userId AND d.trackId = t.id AND d.state = 'Done'
+                WHERE x.serverId = a.serverId AND x.userId = a.userId AND x.artistId = a.id
+            ))
         ORDER BY a.sortName
         """,
     )
-    fun artistsPaged(serverId: String, userId: String, favoritesOnly: Boolean): PagingSource<Int, ArtistEntity>
+    fun artistsPaged(serverId: String, userId: String, favoritesOnly: Boolean, downloadedOnly: Boolean): PagingSource<Int, ArtistEntity>
 
     @Query(
         """
-        SELECT * FROM albums WHERE serverId = :serverId AND userId = :userId AND (:favoritesOnly = 0 OR isFavorite = 1)
-        ORDER BY sortName
+        SELECT * FROM albums a WHERE a.serverId = :serverId AND a.userId = :userId AND (:favoritesOnly = 0 OR a.isFavorite = 1)
+            AND (:downloadedOnly = 0 OR EXISTS (
+                SELECT 1 FROM tracks t
+                JOIN downloads d ON d.serverId = t.serverId AND d.userId = t.userId AND d.trackId = t.id AND d.state = 'Done'
+                WHERE t.serverId = a.serverId AND t.userId = a.userId AND t.albumId = a.id
+            ))
+        ORDER BY a.sortName
         """,
     )
-    fun albumsPaged(serverId: String, userId: String, favoritesOnly: Boolean): PagingSource<Int, AlbumEntity>
+    fun albumsPaged(serverId: String, userId: String, favoritesOnly: Boolean, downloadedOnly: Boolean): PagingSource<Int, AlbumEntity>
 
     @Query(
         """
-        SELECT * FROM tracks WHERE serverId = :serverId AND userId = :userId AND (:favoritesOnly = 0 OR isFavorite = 1)
-        ORDER BY name, id
+        SELECT * FROM tracks t WHERE t.serverId = :serverId AND t.userId = :userId AND (:favoritesOnly = 0 OR t.isFavorite = 1)
+            AND (:downloadedOnly = 0 OR EXISTS (
+                SELECT 1 FROM downloads d WHERE d.serverId = t.serverId AND d.userId = t.userId AND d.trackId = t.id AND d.state = 'Done'
+            ))
+        ORDER BY t.name, t.id
         """,
     )
-    fun tracksPaged(serverId: String, userId: String, favoritesOnly: Boolean): PagingSource<Int, TrackEntity>
+    fun tracksPaged(serverId: String, userId: String, favoritesOnly: Boolean, downloadedOnly: Boolean): PagingSource<Int, TrackEntity>
 
     /** A slice of [tracksPaged], in the same order. */
     @Query(
         """
-        SELECT * FROM tracks WHERE serverId = :serverId AND userId = :userId AND (:favoritesOnly = 0 OR isFavorite = 1)
-        ORDER BY name, id LIMIT :limit OFFSET :offset
+        SELECT * FROM tracks t WHERE t.serverId = :serverId AND t.userId = :userId AND (:favoritesOnly = 0 OR t.isFavorite = 1)
+            AND (:downloadedOnly = 0 OR EXISTS (
+                SELECT 1 FROM downloads d WHERE d.serverId = t.serverId AND d.userId = t.userId AND d.trackId = t.id AND d.state = 'Done'
+            ))
+        ORDER BY t.name, t.id LIMIT :limit OFFSET :offset
         """,
     )
-    suspend fun tracks(serverId: String, userId: String, favoritesOnly: Boolean, offset: Int, limit: Int): List<TrackEntity>
+    suspend fun tracks(serverId: String, userId: String, favoritesOnly: Boolean, downloadedOnly: Boolean, offset: Int, limit: Int): List<TrackEntity>
 
     @Query(
         """
@@ -187,11 +204,16 @@ interface LibraryDao {
         LEFT JOIN playlist_items i ON i.serverId = p.serverId AND i.userId = p.userId AND i.playlistId = p.id
         LEFT JOIN tracks t ON t.serverId = i.serverId AND t.userId = i.userId AND t.id = i.trackId
         WHERE p.serverId = :serverId AND p.userId = :userId
+            AND (:downloadedOnly = 0 OR EXISTS (
+                SELECT 1 FROM playlist_items pi
+                JOIN downloads d ON d.serverId = pi.serverId AND d.userId = pi.userId AND d.trackId = pi.trackId AND d.state = 'Done'
+                WHERE pi.serverId = p.serverId AND pi.userId = p.userId AND pi.playlistId = p.id
+            ))
         GROUP BY p.id
         ORDER BY p.sortName
         """,
     )
-    fun playlistsPaged(serverId: String, userId: String): PagingSource<Int, PlaylistRow>
+    fun playlistsPaged(serverId: String, userId: String, downloadedOnly: Boolean): PagingSource<Int, PlaylistRow>
 
     @Query(
         """

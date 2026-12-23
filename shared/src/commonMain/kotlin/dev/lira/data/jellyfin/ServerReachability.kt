@@ -28,6 +28,11 @@ class ServerReachability(private val client: JellyfinClient) {
         return (if (reachable) Reachability.Reachable else Reachability.Unreachable).also { _state.value = it }
     }
 
+    /** A request to the server just succeeded. */
+    fun markReachable() {
+        _state.value = Reachability.Reachable
+    }
+
     fun reset() {
         _state.value = Reachability.Unknown
     }

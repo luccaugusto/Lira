@@ -134,7 +134,7 @@ Each milestone ends with an APK you can install.
    Status:
    - [x] `PlaybackService` (Media3 `MediaSessionService` + ExoPlayer): notification, lock-screen, headset and Bluetooth controls through the media session; audio focus pauses for calls, unplugging headphones pauses. Stops when the app is swiped away while paused.
    - [x] Streams the original file (`/Audio/{id}/stream?static=true`), with the access token in a header, through a 500 MB least-recently-used cache. The cache is cleared on sign-out.
-   - [x] Play reporting (start, progress every 10 s, pause/resume, stop). Reports that fail are dropped until offline play history exists (milestone 6).
+   - [x] Play reporting (start, progress every 10 s, pause/resume, stop). Reports that can't be sent are handled by the offline play history (milestone 6).
    - [x] Mini player above the bottom bar, full player with seek bar. Tapping a song plays its album or playlist from there; in Songs and Favourites, that song and the next 499; in Search, only that song.
    - [ ] Test on the Poco X8 Pro: notification and lock screen, Bluetooth buttons, a phone call, unplugging headphones, screen off for a long album, airplane mode mid-song.
    - Later: files ExoPlayer can't decode (e.g. WMA) fail with a message; the server-converted quality setting in milestone 5 will cover them.
@@ -164,10 +164,18 @@ Each milestone ends with an APK you can install.
    - [x] After the first download, the app asks to turn off battery optimisation and links to HyperOS's Autostart setting (also on the Downloads screen while restricted).
    - [ ] Test on the Poco X8 Pro: download an album and a big playlist, airplane mode mid-download then back, kill the app mid-download, each converted quality plays and seeks (Opus in Ogg, AAC as ADTS), add/remove songs in a downloaded playlist on the server and sync, remove a collection that shares songs with another.
    - Later: the notification permission is declared but never asked for, so on Android 13+ the download notification shows only if allowed in settings; re-downloading existing songs after a quality change.
-6. **Offline mode:**
+6. **Offline mode:** _code done on 2026-12-22, not yet tested on the phone._
    - The "Downloaded" filter and greying out unplayable songs.
    - Offline play history.
    - Test runs: airplane mode, killing the app during downloads, server down, server URL changed.
+
+   Status:
+   - [x] `Connectivity`: offline means no network (Android's default network has no internet) or a server that failed its last check. The server is checked when the network comes back, when a sync fails, and when a song fails to load, then again every 15 s to 2 min while it can't be reached. Until a check fails the server counts as reachable.
+   - [x] While offline, songs that aren't downloaded are greyed out and can't be tapped or added to the queue, and an "Offline" strip shows above the mini player. Playing an album, playlist or list offline queues only its downloaded songs. When a song fails to load and the app turns out to be offline, playback skips to the next downloaded song in the queue.
+   - [x] "Downloaded" filter in the Library: every tab shows only what has a downloaded song (albums, artists and playlists with at least one).
+   - [x] Database v5 (auto-migrated from v4): pending plays, per account. A song played past 90% (Jellyfin's rule) whose stop report can't be sent is saved, and sent later with its real date (`/UserPlayedItems/{id}?datePlayed=`, which adds to the play count), oldest first, when the server becomes reachable and after each sync. While offline, start and progress reports are dropped. A song that plays to its end reports its full length, and repeat-one counts each play.
+   - [x] Account page: change the server address without signing out, for a server that moved. The new address must answer with the same server id; the library and downloads stay.
+   - [ ] Test on the Poco X8 Pro: airplane mode (greyed songs, Downloaded filter, album playing only its downloaded songs, mid-song switch to airplane mode skipping to the next downloaded song), plays offline then back online (play count and last played on the server), kill the app during downloads, server down with network up, server address changed.
 7. **Polish:**
    - Liking and unliking songs, editing playlists.
    - Gapless playback and ReplayGain.

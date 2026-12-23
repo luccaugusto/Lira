@@ -32,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -155,7 +156,10 @@ fun PlaylistListRow(playlist: PlaylistRow, onClick: () -> Unit) {
     ) { Text(playlist.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
 
-/** A song with its cover; [number] replaces the cover, as on an album's own page. */
+/**
+ * A song with its cover; [number] replaces the cover, as on an album's own page.
+ * Greyed out and inert while it can't be played, i.e. offline and not downloaded.
+ */
 @Composable
 fun TrackRow(
     track: TrackEntity,
@@ -164,8 +168,10 @@ fun TrackRow(
     showArtist: Boolean = true,
     onAddToQueue: (() -> Unit)? = null,
 ) {
+    val playable = isPlayable(track.id)
     ListItem(
         onClick = onClick,
+        enabled = playable,
         supportingContent = if (showArtist) {
             { Text(track.artistNames, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         } else {
@@ -180,7 +186,7 @@ fun TrackRow(
                     modifier = Modifier.width(28.dp),
                 )
             } else {
-                Cover(track.imageItemId, track.imageTag, 48.dp, Modifier.size(48.dp))
+                Cover(track.imageItemId, track.imageTag, 48.dp, Modifier.size(48.dp).alpha(if (playable) 1f else DisabledAlpha))
             }
         },
         trailingContent = {
@@ -190,22 +196,24 @@ fun TrackRow(
                     Icon(
                         Icons.Default.Favorite,
                         contentDescription = "Favourite",
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = MaterialTheme.colorScheme.primary.copy(alpha = if (playable) 1f else DisabledAlpha),
                         modifier = Modifier.size(16.dp),
                     )
                 }
                 track.durationMs?.let { Text(formatDuration(it), style = MaterialTheme.typography.bodySmall) }
-                if (onAddToQueue != null) TrackMenu(onAddToQueue)
+                if (onAddToQueue != null) TrackMenu(onAddToQueue, enabled = playable)
             }
         },
     ) { Text(track.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
 
+private const val DisabledAlpha = 0.38f
+
 @Composable
-private fun TrackMenu(onAddToQueue: () -> Unit) {
+private fun TrackMenu(onAddToQueue: () -> Unit, enabled: Boolean) {
     var open by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, contentDescription = "More") }
+        IconButton(onClick = { open = true }, enabled = enabled) { Icon(Icons.Default.MoreVert, contentDescription = "More") }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             DropdownMenuItem(
                 text = { Text("Add to queue") },

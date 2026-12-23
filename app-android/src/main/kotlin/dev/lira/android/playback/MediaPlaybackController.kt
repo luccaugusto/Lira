@@ -14,6 +14,7 @@ import dev.lira.data.db.TrackEntity
 import dev.lira.playback.NowPlaying
 import dev.lira.playback.PlaybackController
 import dev.lira.playback.PlaybackState
+import dev.lira.playback.Playability
 import dev.lira.playback.QueueManager
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
@@ -32,7 +33,11 @@ import kotlin.time.Duration.Companion.milliseconds
  * away; call from the main thread. What is loaded comes from the queue, so a restored queue shows before the
  * service runs.
  */
-class MediaPlaybackController(private val context: Context, private val queue: QueueManager) : PlaybackController {
+class MediaPlaybackController(
+    private val context: Context,
+    private val queue: QueueManager,
+    private val playability: Playability,
+) : PlaybackController {
     /** What the connected player reports; null while not connected. */
     private data class PlayerSnapshot(
         val uid: Long?,
@@ -68,12 +73,15 @@ class MediaPlaybackController(private val context: Context, private val queue: Q
     private var positionTicker: Job? = null
 
     override fun play(tracks: List<TrackEntity>, startIndex: Int?, sourceName: String) {
-        if (tracks.isEmpty()) return
-        queue.start(tracks, startIndex, sourceName)
+        val (playable, start) = playability.playableOnly(tracks, startIndex) ?: return
+        queue.start(playable, start, sourceName)
         startPlaying()
     }
 
-    override fun addToQueue(tracks: List<TrackEntity>) = queue.add(tracks)
+    override fun addToQueue(tracks: List<TrackEntity>) {
+        val playable = tracks.filter { playability.isPlayable(it.id) }
+        if (playable.isNotEmpty()) queue.add(playable)
+    }
 
     override fun skipTo(uid: Long) {
         queue.moveTo(uid)
