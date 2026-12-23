@@ -1,6 +1,5 @@
 package dev.lira.connectivity
 
-import dev.lira.auth.AuthState
 import dev.lira.auth.SessionManager
 import dev.lira.data.jellyfin.Reachability
 import dev.lira.data.jellyfin.ServerReachability
@@ -54,7 +53,7 @@ class Connectivity(
         .stateIn(scope, SharingStarted.Eagerly, network.isConnected.value)
 
     init {
-        val active = combine(sessionManager.state.map { it is AuthState.SignedIn }, network.isConnected) { signedIn, connected ->
+        val active = combine(sessionManager.account.map { it != null }, network.isConnected) { signedIn, connected ->
             signedIn && connected
         }.distinctUntilChanged()
         scope.launch {

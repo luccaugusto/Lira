@@ -1,9 +1,7 @@
 package dev.lira.downloads
 
 import dev.lira.auth.Account
-import dev.lira.auth.AuthState
 import dev.lira.auth.SessionManager
-import dev.lira.auth.account
 import dev.lira.data.db.AccountDao
 import dev.lira.data.db.CollectionKind
 import dev.lira.data.db.CollectionProgress
@@ -52,7 +50,7 @@ data class CollectionStatus(val downloaded: Boolean, val total: Int, val done: I
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class Downloads(
-    sessionManager: SessionManager,
+    private val sessionManager: SessionManager,
     syncRunner: SyncRunner,
     private val dao: DownloadDao,
     private val accounts: AccountDao,
@@ -66,12 +64,8 @@ class Downloads(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mutex = Mutex()
 
-    private val account: StateFlow<Account?> = sessionManager.state
-        .map { (it as? AuthState.SignedIn)?.session?.account }
-        .stateIn(scope, SharingStarted.Eagerly, null)
-
     /** The download state of each of the signed-in account's songs that has one. */
-    val states: StateFlow<Map<String, DownloadState>> = account
+    val states: StateFlow<Map<String, DownloadState>> = sessionManager.account
         .flatMapLatest { account ->
             account?.let { dao.states(it.serverId, it.userId).map { rows -> rows.associate { row -> row.trackId to row.state } } }
                 ?: flowOf(emptyMap())
@@ -94,16 +88,17 @@ class Downloads(
 
     init {
         scope.launch {
-            sessionManager.state.collectLatest { state ->
-                when (state) {
-                    is AuthState.SignedIn -> startUp(state.session.account)
-                    AuthState.SignedOut -> ignoringFailures {
+            sessionManager.ensureRestored()
+            sessionManager.account.collectLatest { account ->
+                if (account != null) {
+                    startUp(account)
+                } else {
+                    ignoringFailures {
                         scheduler.cancel()
                         covers.clear()
                         val kept = accounts.users().map { Account(it.serverId, it.id) }.toSet()
                         withContext(Dispatchers.IO) { storage.deleteAccountsExcept(kept) }
                     }
-                    AuthState.Loading -> Unit
                 }
             }
         }
@@ -159,7 +154,7 @@ class Downloads(
 
     suspend fun setWifiOnly(on: Boolean) {
         settings.setWifiOnly(on)
-        val account = account.value ?: return
+        val account = sessionManager.account.value ?: return
         if (hasWork(account)) scheduler.start(on, restart = true)
     }
 
@@ -176,7 +171,7 @@ class Downloads(
 
     /** The downloaded file of the signed-in account's song, or null when it isn't downloaded. */
     suspend fun localFile(trackId: String): File? {
-        val account = account.value ?: return null
+        val account = sessionManager.account.value ?: return null
         val name = dao.doneFileName(account.serverId, account.userId, trackId) ?: return null
         return File(storage.accountDir(account), name)
     }

@@ -1,9 +1,7 @@
 package dev.lira.playback
 
 import dev.lira.auth.Account
-import dev.lira.auth.AuthState
 import dev.lira.auth.SessionManager
-import dev.lira.auth.account
 import dev.lira.connectivity.Connectivity
 import dev.lira.data.db.PendingPlayEntity
 import dev.lira.data.db.PlayHistoryDao
@@ -16,7 +14,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -95,7 +92,7 @@ class PlayHistoryUploader(history: PlayHistory, sessionManager: SessionManager, 
 
     init {
         scope.launch {
-            combine(sessionManager.state.map { (it as? AuthState.SignedIn)?.session?.account }, connectivity.online) { account, online ->
+            combine(sessionManager.account, connectivity.online) { account, online ->
                 account?.takeIf { online }
             }.distinctUntilChanged().collect { account -> account?.let { history.send(it) } }
         }

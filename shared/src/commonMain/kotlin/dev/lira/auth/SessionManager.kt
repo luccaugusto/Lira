@@ -34,6 +34,11 @@ class SessionManager(
     private val _state = MutableStateFlow<AuthState>(AuthState.Loading)
     val state: StateFlow<AuthState> = _state.asStateFlow()
 
+    private val _account = MutableStateFlow<Account?>(null)
+
+    /** The signed-in account, null while restoring and when signed out. A new server address is not a new account. */
+    val account: StateFlow<Account?> = _account.asStateFlow()
+
     val session: Session? get() = (state.value as? AuthState.SignedIn)?.session
 
     private val restoring = Mutex()
@@ -49,8 +54,7 @@ class SessionManager(
         if (session == null) {
             _state.value = AuthState.SignedOut
         } else {
-            client.use(session)
-            _state.value = AuthState.SignedIn(session)
+            setSignedIn(session)
         }
     }
 
@@ -60,8 +64,7 @@ class SessionManager(
             UserEntity(serverId = session.serverId, id = session.userId, name = session.userName),
         )
         store.save(session)
-        client.use(session)
-        _state.value = AuthState.SignedIn(session)
+        setSignedIn(session)
     }
 
     /** Points the signed-in account at the server's new address, keeping all its data. */
@@ -70,8 +73,13 @@ class SessionManager(
         val updated = session.copy(serverUrl = url)
         accounts.upsertServer(ServerEntity(id = updated.serverId, url = url, name = updated.serverName))
         store.save(updated)
-        client.use(updated)
-        _state.value = AuthState.SignedIn(updated)
+        setSignedIn(updated)
+    }
+
+    private fun setSignedIn(session: Session) {
+        client.use(session)
+        _state.value = AuthState.SignedIn(session)
+        _account.value = session.account
     }
 
     /** Ends the session on the server when it can be reached, and deletes the account's local data either way. */
@@ -89,6 +97,7 @@ class SessionManager(
         client.clear()
         reachability.reset()
         _state.value = AuthState.SignedOut
+        _account.value = null
     }
 
     private companion object {

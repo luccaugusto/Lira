@@ -1,9 +1,7 @@
 package dev.lira.playback
 
 import dev.lira.auth.Account
-import dev.lira.auth.AuthState
 import dev.lira.auth.SessionManager
-import dev.lira.auth.account
 import dev.lira.data.db.LibraryDao
 import dev.lira.data.db.PlayQueueEntity
 import dev.lira.data.db.QueueDao
@@ -33,7 +31,7 @@ import kotlin.random.Random
  */
 @OptIn(FlowPreview::class)
 class QueueManager(
-    sessionManager: SessionManager,
+    private val sessionManager: SessionManager,
     private val queues: QueueDao,
     private val library: LibraryDao,
     private val random: Random = Random,
@@ -45,7 +43,6 @@ class QueueManager(
     val queue: StateFlow<PlayQueue<TrackEntity>> = _queue.asStateFlow()
 
     private val restored = MutableStateFlow(false)
-    private var account: Account? = null
 
     /** Where to resume the current song: saved while it plays, reset when the song changes. */
     var positionMs: Long = 0
@@ -53,20 +50,15 @@ class QueueManager(
 
     init {
         scope.launch {
-            sessionManager.state.collectLatest { state ->
-                when (state) {
-                    is AuthState.SignedIn -> {
-                        val account = state.session.account
-                        if (account != this@QueueManager.account) load(account)
-                        _queue.drop(1).debounce(SAVE_DELAY_MS).collect { save(account, it) }
-                    }
-                    AuthState.SignedOut -> {
-                        account = null
-                        _queue.value = PlayQueue()
-                        positionMs = 0
-                        restored.value = true
-                    }
-                    AuthState.Loading -> Unit
+            sessionManager.ensureRestored()
+            sessionManager.account.collectLatest { account ->
+                if (account != null) {
+                    load(account)
+                    _queue.drop(1).debounce(SAVE_DELAY_MS).collect { save(account, it) }
+                } else {
+                    _queue.value = PlayQueue()
+                    positionMs = 0
+                    restored.value = true
                 }
             }
         }
@@ -87,7 +79,7 @@ class QueueManager(
 
     fun savePosition(positionMs: Long) {
         this.positionMs = positionMs
-        val account = account ?: return
+        val account = sessionManager.account.value ?: return
         // A save can race sign-out, which deletes the account it belongs to.
         scope.launch { ignoringFailures { queues.savePosition(account.serverId, account.userId, positionMs) } }
     }
@@ -100,7 +92,6 @@ class QueueManager(
     }
 
     private suspend fun load(account: Account) {
-        this.account = account
         restored.value = false
         val saved = queues.get(account.serverId, account.userId)
         val ids = saved?.let {
