@@ -14,16 +14,20 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.lira.ui.components.AlbumRow
 import dev.lira.ui.components.ArtistRow
+import dev.lira.ui.components.BackScaffold
 import dev.lira.ui.components.EmptyMessage
 import dev.lira.ui.components.SectionTitle
 import dev.lira.ui.components.TrackRow
@@ -33,13 +37,17 @@ import org.koin.compose.viewmodel.koinViewModel
 fun SearchScreen(
     onAlbum: (String) -> Unit,
     onArtist: (String) -> Unit,
+    onBack: () -> Unit,
     viewModel: SearchViewModel = koinViewModel(),
 ) {
     val query by viewModel.query.collectAsStateWithLifecycle()
     val results by viewModel.results.collectAsStateWithLifecycle()
     val trackStatus by viewModel.trackStatus.collectAsStateWithLifecycle()
 
-    Scaffold { padding ->
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+
+    BackScaffold(onBack = onBack) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             OutlinedTextField(
                 value = query,
@@ -55,7 +63,7 @@ fun SearchScreen(
                 },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp).focusRequester(focus),
             )
 
             when {

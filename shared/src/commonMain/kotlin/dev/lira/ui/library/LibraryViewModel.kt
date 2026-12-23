@@ -24,8 +24,8 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.launch
 
 enum class LibraryTab(val title: String, val emptyText: String, val emptyDownloadedText: String = NothingDownloaded) {
-    Playlists("Playlists", "No playlists yet."),
     Albums("Albums", "No albums yet."),
+    Playlists("Playlists", "No playlists yet."),
     Artists("Artists", "No artists yet."),
     Songs("Songs", "No songs yet."),
     Favourites("Favourites", "Songs you mark as favourite in Jellyfin show up here.", "No downloaded favourites."),
@@ -45,7 +45,7 @@ class LibraryViewModel(
     private val account = checkNotNull(sessionManager.session).account
     val trackStatus: StateFlow<TrackStatus> = playability.trackStatus
 
-    private val _tab = MutableStateFlow(LibraryTab.Playlists)
+    private val _tab = MutableStateFlow(LibraryTab.Albums)
     val tab: StateFlow<LibraryTab> = _tab.asStateFlow()
 
     val syncStatus: StateFlow<SyncStatus> = syncRunner.status

@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -57,11 +56,10 @@ private class TopLevel(val route: Any, val routeClass: KClass<*>, val label: Str
 
 private val topLevel = listOf(
     TopLevel(HomeRoute, HomeRoute::class, "Home", Icons.Default.Home),
-    TopLevel(SearchRoute, SearchRoute::class, "Search", Icons.Default.Search),
     TopLevel(LibraryRoute, LibraryRoute::class, "Library", LibraryIcon),
 )
 
-/** The signed-in app: bottom navigation between Home, Search and Library, with detail pages and the full player on top. */
+/** The signed-in app: bottom navigation between Home and Library, with detail pages and the full player on top. */
 @Composable
 fun MainScreen(viewModel: MainViewModel = koinViewModel()) {
     val nav = rememberNavController()
@@ -110,15 +108,16 @@ fun MainScreen(viewModel: MainViewModel = koinViewModel()) {
         val onArtist: (String) -> Unit = { nav.navigate(ArtistRoute(it)) }
         val onPlaylist: (String) -> Unit = { nav.navigate(PlaylistRoute(it)) }
         val onBack: () -> Unit = { nav.popBackStack() }
+        val onSearch: () -> Unit = { nav.navigate(SearchRoute) { launchSingleTop = true } }
 
         NavHost(
             navController = nav,
             startDestination = HomeRoute,
             modifier = Modifier.padding(padding).consumeWindowInsets(padding),
         ) {
-            composable<HomeRoute> { HomeScreen(onAlbum, onPlaylist, onAccount = { nav.navigate(AccountRoute) }) }
-            composable<SearchRoute> { SearchScreen(onAlbum, onArtist) }
-            composable<LibraryRoute> { LibraryScreen(onAlbum, onArtist, onPlaylist) }
+            composable<HomeRoute> { HomeScreen(onAlbum, onPlaylist, onSearch, onAccount = { nav.navigate(AccountRoute) }) }
+            composable<SearchRoute> { SearchScreen(onAlbum, onArtist, onBack) }
+            composable<LibraryRoute> { LibraryScreen(onAlbum, onArtist, onPlaylist, onSearch) }
             composable<AccountRoute> { AccountScreen(onBack, onDownloads = { nav.navigate(DownloadsRoute) }) }
             composable<DownloadsRoute> { DownloadsScreen(onBack, onAlbum, onPlaylist) }
             composable<AlbumRoute> { AlbumScreen(it.toRoute<AlbumRoute>().id, onBack, onArtist) }

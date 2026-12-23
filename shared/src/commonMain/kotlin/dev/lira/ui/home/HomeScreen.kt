@@ -2,6 +2,8 @@ package dev.lira.ui.home
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -24,12 +26,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.lira.data.db.AlbumEntity
 import dev.lira.sync.SyncStatus
 import dev.lira.ui.components.AlbumCard
 import dev.lira.ui.components.CardWidth
 import dev.lira.ui.components.EmptyMessage
 import dev.lira.ui.components.FirstSyncProgress
 import dev.lira.ui.components.PlaylistCard
+import dev.lira.ui.components.SearchButton
 import dev.lira.ui.components.SectionTitle
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -38,6 +42,7 @@ import org.koin.compose.viewmodel.koinViewModel
 fun HomeScreen(
     onAlbum: (String) -> Unit,
     onPlaylist: (String) -> Unit,
+    onSearch: () -> Unit,
     onAccount: () -> Unit,
     viewModel: HomeViewModel = koinViewModel(),
 ) {
@@ -52,6 +57,7 @@ fun HomeScreen(
             TopAppBar(
                 title = { Text("Lira") },
                 actions = {
+                    SearchButton(onSearch)
                     IconButton(onClick = onAccount) { Icon(Icons.Default.AccountCircle, contentDescription = "Account") }
                 },
             )
@@ -84,8 +90,20 @@ fun HomeScreen(
 
                 cardSection("Recently added", recent, { it.id }) { album, modifier -> AlbumCard(album, { onAlbum(album.id) }, modifier) }
                 cardSection("Playlists", playlists, { it.id }) { playlist, modifier -> PlaylistCard(playlist, { onPlaylist(playlist.id) }, modifier) }
-                cardSection("Favourite albums", favorites, { it.id }) { album, modifier -> AlbumCard(album, { onAlbum(album.id) }, modifier) }
+                favoritesGrid(favorites, onAlbum)
             }
+        }
+    }
+}
+
+/** Favourite albums two to a row, scrolling with the page; nothing when there are none. */
+private fun LazyListScope.favoritesGrid(albums: List<AlbumEntity>, onAlbum: (String) -> Unit) {
+    if (albums.isEmpty()) return
+    item { SectionTitle("Favourite albums") }
+    items(albums.chunked(2), key = { "favorite-${it.first().id}" }) { pair ->
+        Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            pair.forEach { album -> AlbumCard(album, { onAlbum(album.id) }, Modifier.weight(1f)) }
+            if (pair.size == 1) Spacer(Modifier.weight(1f))
         }
     }
 }

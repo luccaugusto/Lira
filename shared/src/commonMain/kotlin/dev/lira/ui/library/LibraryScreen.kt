@@ -43,6 +43,7 @@ import dev.lira.ui.components.DownloadToggle
 import dev.lira.ui.components.songCount
 import dev.lira.ui.components.EmptyMessage
 import dev.lira.ui.components.PlaylistListRow
+import dev.lira.ui.components.SearchButton
 import dev.lira.ui.components.TrackRow
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -52,6 +53,7 @@ fun LibraryScreen(
     onAlbum: (String) -> Unit,
     onArtist: (String) -> Unit,
     onPlaylist: (String) -> Unit,
+    onSearch: () -> Unit,
     viewModel: LibraryViewModel = koinViewModel(),
 ) {
     val tab by viewModel.tab.collectAsStateWithLifecycle()
@@ -60,7 +62,7 @@ fun LibraryScreen(
     val downloadedOnly by viewModel.downloadedOnly.collectAsStateWithLifecycle()
     val trackStatus by viewModel.trackStatus.collectAsStateWithLifecycle()
 
-    Scaffold(topBar = { TopAppBar(title = { Text("Library") }) }) { padding ->
+    Scaffold(topBar = { TopAppBar(title = { Text("Library") }, actions = { SearchButton(onSearch) }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             PrimaryScrollableTabRow(selectedTabIndex = tab.ordinal, edgePadding = 8.dp) {
                 LibraryTab.entries.forEach {
