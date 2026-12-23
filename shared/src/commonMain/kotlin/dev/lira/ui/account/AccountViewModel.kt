@@ -3,12 +3,11 @@ package dev.lira.ui.account
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.lira.auth.AuthState
+import dev.lira.auth.ServerMove
 import dev.lira.auth.SessionManager
 import dev.lira.auth.account
 import dev.lira.data.db.LibraryCounts
-import dev.lira.data.jellyfin.JellyfinConnector
 import dev.lira.data.jellyfin.Reachability
-import dev.lira.data.jellyfin.ServerLookup
 import dev.lira.data.jellyfin.ServerReachability
 import dev.lira.library.LibraryRepository
 import dev.lira.sync.SyncRunner
@@ -31,7 +30,6 @@ class AccountViewModel(
     private val sessionManager: SessionManager,
     private val reachability: ServerReachability,
     private val syncRunner: SyncRunner,
-    private val connector: JellyfinConnector,
     library: LibraryRepository,
 ) : ViewModel() {
     val session = checkNotNull(sessionManager.session)
@@ -59,23 +57,14 @@ class AccountViewModel(
     fun changeAddress(input: String) {
         if (_addressChange.value == AddressChange.Checking) return
         _addressChange.value = AddressChange.Checking
-        viewModelScope.launch { _addressChange.value = moveTo(input) }
-    }
-
-    private suspend fun moveTo(input: String): AddressChange {
-        val failure = when (val lookup = connector.findServer(input)) {
-            ServerLookup.InvalidAddress -> "That isn't a valid address."
-            ServerLookup.NotFound -> "No Jellyfin server answered at that address."
-            is ServerLookup.Found -> if (lookup.server.id != session.serverId) {
-                "That's a different Jellyfin server. Sign out to use another server."
-            } else {
-                sessionManager.changeServerUrl(lookup.server.baseUrl)
-                reachability.check()
-                syncRunner.request(session.account)
-                null
+        viewModelScope.launch {
+            _addressChange.value = when (sessionManager.moveServer(input)) {
+                ServerMove.Moved -> AddressChange.Changed
+                ServerMove.InvalidAddress -> AddressChange.Failed("That isn't a valid address.")
+                ServerMove.NotFound -> AddressChange.Failed("No Jellyfin server answered at that address.")
+                ServerMove.DifferentServer -> AddressChange.Failed("That's a different Jellyfin server. Sign out to use another server.")
             }
         }
-        return failure?.let(AddressChange::Failed) ?: AddressChange.Changed
     }
 
     fun resetAddressChange() {

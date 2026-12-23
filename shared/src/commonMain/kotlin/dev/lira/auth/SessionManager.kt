@@ -4,6 +4,8 @@ import dev.lira.data.db.AccountDao
 import dev.lira.data.db.ServerEntity
 import dev.lira.data.db.UserEntity
 import dev.lira.data.jellyfin.JellyfinClient
+import dev.lira.data.jellyfin.JellyfinConnector
+import dev.lira.data.jellyfin.ServerLookup
 import dev.lira.data.jellyfin.ServerReachability
 import dev.lira.data.jellyfin.onNetwork
 import dev.lira.sync.SyncRunner
@@ -23,10 +25,18 @@ sealed interface AuthState {
     data class SignedIn(val session: Session) : AuthState
 }
 
+sealed interface ServerMove {
+    data object Moved : ServerMove
+    data object InvalidAddress : ServerMove
+    data object NotFound : ServerMove
+    data object DifferentServer : ServerMove
+}
+
 /** Owns the signed-in account: restoring it on start, signing in and signing out. */
 class SessionManager(
     private val store: SessionStore,
     private val client: JellyfinClient,
+    private val connector: JellyfinConnector,
     private val accounts: AccountDao,
     private val reachability: ServerReachability,
     private val syncRunner: SyncRunner,
@@ -67,8 +77,27 @@ class SessionManager(
         setSignedIn(session)
     }
 
-    /** Points the signed-in account at the server's new address, keeping all its data. */
-    suspend fun changeServerUrl(url: String) {
+    /**
+     * Moves the signed-in account to the address [input] when the same server answers there, keeping the account's
+     * library and downloads, then checks and syncs it there.
+     */
+    suspend fun moveServer(input: String): ServerMove {
+        val session = session ?: return ServerMove.NotFound
+        return when (val lookup = connector.findServer(input)) {
+            ServerLookup.InvalidAddress -> ServerMove.InvalidAddress
+            ServerLookup.NotFound -> ServerMove.NotFound
+            is ServerLookup.Found -> if (lookup.server.id != session.serverId) {
+                ServerMove.DifferentServer
+            } else {
+                changeServerUrl(lookup.server.baseUrl)
+                reachability.check()
+                syncRunner.request(session.account)
+                ServerMove.Moved
+            }
+        }
+    }
+
+    private suspend fun changeServerUrl(url: String) {
         val session = session ?: return
         val updated = session.copy(serverUrl = url)
         accounts.upsertServer(ServerEntity(id = updated.serverId, url = url, name = updated.serverName))
