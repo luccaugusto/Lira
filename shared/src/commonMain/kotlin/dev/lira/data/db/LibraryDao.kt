@@ -24,6 +24,35 @@ data class PlaylistTrackRow(
 
 data class LibraryCounts(val artists: Int, val albums: Int, val tracks: Int, val playlists: Int)
 
+/** Whether artist `a` is credited on some album. */
+private const val CREDITED =
+    "EXISTS (SELECT 1 FROM album_artists x WHERE x.serverId = a.serverId AND x.userId = a.userId AND x.artistId = a.id)"
+
+/** Binds :serverId, :userId, :favoritesOnly and :downloadedOnly. */
+private const val TRACKS = """
+    SELECT * FROM tracks t WHERE t.serverId = :serverId AND t.userId = :userId AND (:favoritesOnly = 0 OR t.isFavorite = 1)
+        AND (:downloadedOnly = 0 OR EXISTS (
+            SELECT 1 FROM downloads d WHERE d.serverId = t.serverId AND d.userId = t.userId AND d.trackId = t.id AND d.state = 'Done'
+        ))
+    ORDER BY t.name, t.id
+"""
+
+/** [PlaylistRow]s of playlists `p`; needs a WHERE and GROUP BY p.id after it. */
+private const val PLAYLIST_ROWS = """
+    SELECT p.id, p.name, p.imageTag, COUNT(t.id) AS trackCount, SUM(t.durationMs) AS durationMs
+    FROM playlists p
+    LEFT JOIN playlist_items i ON i.serverId = p.serverId AND i.userId = p.userId AND i.playlistId = p.id
+    LEFT JOIN tracks t ON t.serverId = i.serverId AND t.userId = i.userId AND t.id = i.trackId
+"""
+
+/** Items `i` and tracks `t` of one playlist, in order. Binds :serverId, :userId and :playlistId. */
+private const val PLAYLIST_TRACKS = """
+    FROM playlist_items i
+    JOIN tracks t ON t.serverId = i.serverId AND t.userId = i.userId AND t.id = i.trackId
+    WHERE i.serverId = :serverId AND i.userId = :userId AND i.playlistId = :playlistId
+    ORDER BY i.position
+"""
+
 /** The library of one account. Every query is scoped to a server and user. */
 @Dao
 interface LibraryDao {
@@ -135,8 +164,7 @@ interface LibraryDao {
     @Query(
         """
         SELECT
-            (SELECT COUNT(*) FROM artists a WHERE a.serverId = :serverId AND a.userId = :userId
-                AND EXISTS (SELECT 1 FROM album_artists x WHERE x.serverId = a.serverId AND x.userId = a.userId AND x.artistId = a.id)) AS artists,
+            (SELECT COUNT(*) FROM artists a WHERE a.serverId = :serverId AND a.userId = :userId AND $CREDITED) AS artists,
             (SELECT COUNT(*) FROM albums WHERE serverId = :serverId AND userId = :userId) AS albums,
             (SELECT COUNT(*) FROM tracks WHERE serverId = :serverId AND userId = :userId) AS tracks,
             (SELECT COUNT(*) FROM playlists WHERE serverId = :serverId AND userId = :userId) AS playlists
@@ -148,7 +176,7 @@ interface LibraryDao {
     @Query(
         """
         SELECT * FROM artists a WHERE a.serverId = :serverId AND a.userId = :userId
-            AND EXISTS (SELECT 1 FROM album_artists x WHERE x.serverId = a.serverId AND x.userId = a.userId AND x.artistId = a.id)
+            AND $CREDITED
             AND (:favoritesOnly = 0 OR a.isFavorite = 1)
             AND (:downloadedOnly = 0 OR EXISTS (
                 SELECT 1 FROM album_artists x
@@ -174,35 +202,16 @@ interface LibraryDao {
     )
     fun albumsPaged(serverId: String, userId: String, favoritesOnly: Boolean, downloadedOnly: Boolean): PagingSource<Int, AlbumEntity>
 
-    @Query(
-        """
-        SELECT * FROM tracks t WHERE t.serverId = :serverId AND t.userId = :userId AND (:favoritesOnly = 0 OR t.isFavorite = 1)
-            AND (:downloadedOnly = 0 OR EXISTS (
-                SELECT 1 FROM downloads d WHERE d.serverId = t.serverId AND d.userId = t.userId AND d.trackId = t.id AND d.state = 'Done'
-            ))
-        ORDER BY t.name, t.id
-        """,
-    )
+    @Query(TRACKS)
     fun tracksPaged(serverId: String, userId: String, favoritesOnly: Boolean, downloadedOnly: Boolean): PagingSource<Int, TrackEntity>
 
     /** A slice of [tracksPaged], in the same order. */
-    @Query(
-        """
-        SELECT * FROM tracks t WHERE t.serverId = :serverId AND t.userId = :userId AND (:favoritesOnly = 0 OR t.isFavorite = 1)
-            AND (:downloadedOnly = 0 OR EXISTS (
-                SELECT 1 FROM downloads d WHERE d.serverId = t.serverId AND d.userId = t.userId AND d.trackId = t.id AND d.state = 'Done'
-            ))
-        ORDER BY t.name, t.id LIMIT :limit OFFSET :offset
-        """,
-    )
+    @Query("$TRACKS LIMIT :limit OFFSET :offset")
     suspend fun tracks(serverId: String, userId: String, favoritesOnly: Boolean, downloadedOnly: Boolean, offset: Int, limit: Int): List<TrackEntity>
 
     @Query(
         """
-        SELECT p.id, p.name, p.imageTag, COUNT(t.id) AS trackCount, SUM(t.durationMs) AS durationMs
-        FROM playlists p
-        LEFT JOIN playlist_items i ON i.serverId = p.serverId AND i.userId = p.userId AND i.playlistId = p.id
-        LEFT JOIN tracks t ON t.serverId = i.serverId AND t.userId = i.userId AND t.id = i.trackId
+        $PLAYLIST_ROWS
         WHERE p.serverId = :serverId AND p.userId = :userId
             AND (:downloadedOnly = 0 OR EXISTS (
                 SELECT 1 FROM playlist_items pi
@@ -233,10 +242,7 @@ interface LibraryDao {
 
     @Query(
         """
-        SELECT p.id, p.name, p.imageTag, COUNT(t.id) AS trackCount, SUM(t.durationMs) AS durationMs
-        FROM playlists p
-        LEFT JOIN playlist_items i ON i.serverId = p.serverId AND i.userId = p.userId AND i.playlistId = p.id
-        LEFT JOIN tracks t ON t.serverId = i.serverId AND t.userId = i.userId AND t.id = i.trackId
+        $PLAYLIST_ROWS
         WHERE p.serverId = :serverId AND p.userId = :userId
         GROUP BY p.id
         ORDER BY p.sortName LIMIT :limit
@@ -280,35 +286,18 @@ interface LibraryDao {
 
     @Query(
         """
-        SELECT p.id, p.name, p.imageTag, COUNT(t.id) AS trackCount, SUM(t.durationMs) AS durationMs
-        FROM playlists p
-        LEFT JOIN playlist_items i ON i.serverId = p.serverId AND i.userId = p.userId AND i.playlistId = p.id
-        LEFT JOIN tracks t ON t.serverId = i.serverId AND t.userId = i.userId AND t.id = i.trackId
+        $PLAYLIST_ROWS
         WHERE p.serverId = :serverId AND p.userId = :userId AND p.id = :id
         GROUP BY p.id
         """,
     )
     fun playlist(serverId: String, userId: String, id: String): Flow<PlaylistRow?>
 
-    @Query(
-        """
-        SELECT i.position, t.* FROM playlist_items i
-        JOIN tracks t ON t.serverId = i.serverId AND t.userId = i.userId AND t.id = i.trackId
-        WHERE i.serverId = :serverId AND i.userId = :userId AND i.playlistId = :playlistId
-        ORDER BY i.position
-        """,
-    )
+    @Query("SELECT i.position, t.* $PLAYLIST_TRACKS")
     fun playlistTracksPaged(serverId: String, userId: String, playlistId: String): PagingSource<Int, PlaylistTrackRow>
 
     /** Every row of [playlistTracksPaged], in the same order. */
-    @Query(
-        """
-        SELECT t.* FROM playlist_items i
-        JOIN tracks t ON t.serverId = i.serverId AND t.userId = i.userId AND t.id = i.trackId
-        WHERE i.serverId = :serverId AND i.userId = :userId AND i.playlistId = :playlistId
-        ORDER BY i.position
-        """,
-    )
+    @Query("SELECT t.* $PLAYLIST_TRACKS")
     suspend fun playlistTracks(serverId: String, userId: String, playlistId: String): List<TrackEntity>
 
     @Query("SELECT * FROM tracks WHERE serverId = :serverId AND userId = :userId AND id IN (:ids)")

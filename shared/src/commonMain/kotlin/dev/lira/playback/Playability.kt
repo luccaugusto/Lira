@@ -1,8 +1,8 @@
 package dev.lira.playback
 
+import dev.lira.connectivity.Connectivity
 import dev.lira.data.db.DownloadState
 import dev.lira.data.db.TrackEntity
-import dev.lira.data.jellyfin.Connectivity
 import dev.lira.downloads.Downloads
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

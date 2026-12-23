@@ -19,17 +19,15 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -41,26 +39,19 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
+import dev.lira.downloads.CollectionStatus
 import dev.lira.ui.components.AlbumCard
-import dev.lira.ui.components.BackButton
+import dev.lira.ui.components.BackScaffold
 import dev.lira.ui.components.Cover
 import dev.lira.ui.components.DownloadToggle
-import dev.lira.downloads.CollectionStatus
 import dev.lira.ui.components.MusicNote
 import dev.lira.ui.components.PlaylistIcon
 import dev.lira.ui.components.SectionTitle
 import dev.lira.ui.components.TrackRow
 import dev.lira.ui.components.formatLength
 import dev.lira.ui.components.songCount
-import androidx.compose.foundation.shape.RoundedCornerShape
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun DetailScaffold(onBack: () -> Unit, content: @Composable (PaddingValues) -> Unit) {
-    Scaffold(topBar = { TopAppBar(title = {}, navigationIcon = { BackButton(onBack) }) }, content = content)
-}
 
 @Composable
 private fun Header(
@@ -113,8 +104,8 @@ fun AlbumScreen(id: String, onBack: () -> Unit, onArtist: (String) -> Unit) {
     val tracks by viewModel.tracks.collectAsStateWithLifecycle()
     val download by viewModel.download.collectAsStateWithLifecycle()
 
-    DetailScaffold(onBack) { padding ->
-        val current = album ?: return@DetailScaffold
+    BackScaffold(onBack = onBack) { padding ->
+        val current = album ?: return@BackScaffold
         val multiDisc = tracks.mapNotNull { it.discNumber }.distinct().size > 1
         LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
             item {
@@ -156,8 +147,8 @@ fun ArtistScreen(id: String, onBack: () -> Unit, onAlbum: (String) -> Unit) {
     val artist by viewModel.artist.collectAsStateWithLifecycle()
     val albums by viewModel.albums.collectAsStateWithLifecycle()
 
-    DetailScaffold(onBack) { padding ->
-        val current = artist ?: return@DetailScaffold
+    BackScaffold(onBack = onBack) { padding ->
+        val current = artist ?: return@BackScaffold
         LazyVerticalGrid(
             columns = GridCells.Adaptive(150.dp),
             contentPadding = PaddingValues(
@@ -185,8 +176,8 @@ fun PlaylistScreen(id: String, onBack: () -> Unit) {
     val tracks = viewModel.tracks.collectAsLazyPagingItems()
     val download by viewModel.download.collectAsStateWithLifecycle()
 
-    DetailScaffold(onBack) { padding ->
-        val current = playlist ?: return@DetailScaffold
+    BackScaffold(onBack = onBack) { padding ->
+        val current = playlist ?: return@BackScaffold
         LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
             item {
                 Header(current.id, current.imageTag, current.name, fallback = PlaylistIcon) {

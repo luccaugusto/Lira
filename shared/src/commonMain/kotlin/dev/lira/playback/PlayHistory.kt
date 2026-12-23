@@ -1,16 +1,16 @@
 package dev.lira.playback
 
+import dev.lira.auth.Account
 import dev.lira.auth.AuthState
 import dev.lira.auth.SessionManager
+import dev.lira.auth.account
+import dev.lira.connectivity.Connectivity
 import dev.lira.data.db.PendingPlayEntity
 import dev.lira.data.db.PlayHistoryDao
-import dev.lira.data.jellyfin.Connectivity
 import dev.lira.data.jellyfin.JellyfinClient
 import dev.lira.data.jellyfin.onNetwork
-import dev.lira.sync.Account
 import dev.lira.sync.SyncRunner
-import dev.lira.sync.account
-import kotlinx.coroutines.CancellationException
+import dev.lira.util.ignoringFailures
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -55,35 +55,32 @@ class JellyfinPlayHistoryServer(private val client: JellyfinClient) : PlayHistor
     }
 }
 
-/** Plays the server couldn't be told about, kept on the device until they can be sent. */
+/**
+ * Plays the server couldn't be told about, kept on the device until they can be sent. Failures are dropped: play
+ * history must never take the app down, e.g. offline or when the account is signed out meanwhile.
+ */
 class PlayHistory(private val dao: PlayHistoryDao, private val server: PlayHistoryServer) {
     private val mutex = Mutex()
 
-    suspend fun record(account: Account, trackId: String, playedAt: Long) = safely {
-        dao.add(PendingPlayEntity(serverId = account.serverId, userId = account.userId, trackId = trackId, playedAt = playedAt))
-    }
-
-    /** Sends [account]'s pending plays, oldest first, until one fails; the rest wait for the next try. */
-    suspend fun send(account: Account) = safely {
-        mutex.withLock {
-            while (true) {
-                val batch = dao.oldest(account.serverId, account.userId, BATCH)
-                if (batch.isEmpty()) break
-                for (play in batch) {
-                    server.markPlayed(play.trackId, play.playedAt)
-                    dao.delete(play.id)
-                }
-            }
+    suspend fun record(account: Account, trackId: String, playedAt: Long) {
+        ignoringFailures {
+            dao.add(PendingPlayEntity(serverId = account.serverId, userId = account.userId, trackId = trackId, playedAt = playedAt))
         }
     }
 
-    /** Play history must never take the app down, e.g. offline or when the account is signed out meanwhile. */
-    private suspend fun safely(block: suspend () -> Unit) {
-        try {
-            block()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
+    /** Sends [account]'s pending plays, oldest first, until one fails; the rest wait for the next try. */
+    suspend fun send(account: Account) {
+        ignoringFailures {
+            mutex.withLock {
+                while (true) {
+                    val batch = dao.oldest(account.serverId, account.userId, BATCH)
+                    if (batch.isEmpty()) break
+                    for (play in batch) {
+                        server.markPlayed(play.trackId, play.playedAt)
+                        dao.delete(play.id)
+                    }
+                }
+            }
         }
     }
 

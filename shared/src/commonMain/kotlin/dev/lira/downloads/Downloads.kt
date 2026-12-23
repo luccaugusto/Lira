@@ -1,7 +1,9 @@
 package dev.lira.downloads
 
+import dev.lira.auth.Account
 import dev.lira.auth.AuthState
 import dev.lira.auth.SessionManager
+import dev.lira.auth.account
 import dev.lira.data.db.AccountDao
 import dev.lira.data.db.CollectionKind
 import dev.lira.data.db.CollectionProgress
@@ -10,10 +12,8 @@ import dev.lira.data.db.DownloadCollectionRow
 import dev.lira.data.db.DownloadDao
 import dev.lira.data.db.DownloadState
 import dev.lira.data.db.DownloadSummary
-import dev.lira.sync.Account
 import dev.lira.sync.SyncRunner
-import dev.lira.sync.account
-import kotlinx.coroutines.CancellationException
+import dev.lira.util.ignoringFailures
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -57,6 +57,7 @@ class Downloads(
     private val dao: DownloadDao,
     private val accounts: AccountDao,
     private val storage: DownloadStorage,
+    private val engine: DownloadEngine,
     private val covers: LocalCovers,
     private val settings: DownloadSettings,
     private val scheduler: DownloadScheduler,
@@ -77,6 +78,12 @@ class Downloads(
         }
         .stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
+    /** Songs downloading right now, by id. */
+    val active: StateFlow<Map<String, ActiveDownload>> = engine.active
+
+    /** Whether the phone may stop downloads in the background. It can change while the app runs. */
+    val isBackgroundRestricted: Boolean get() = background.isRestricted
+
     private val _askForBackground = MutableStateFlow(false)
 
     /** True after the first download when the phone may stop downloads in the background; see [BackgroundAccess]. */
@@ -90,7 +97,7 @@ class Downloads(
             sessionManager.state.collectLatest { state ->
                 when (state) {
                     is AuthState.SignedIn -> startUp(state.session.account)
-                    AuthState.SignedOut -> safely {
+                    AuthState.SignedOut -> ignoringFailures {
                         scheduler.cancel()
                         covers.clear()
                         val kept = accounts.users().map { Account(it.serverId, it.id) }.toSet()
@@ -131,6 +138,9 @@ class Downloads(
         reconcile(account)
     }
 
+    suspend fun setDownloaded(account: Account, kind: CollectionKind, id: String, on: Boolean) =
+        if (on) add(account, kind, id) else remove(account, kind, id)
+
     suspend fun removeAll(account: Account) = mutex.withLock {
         scheduler.cancel()
         dao.removeAll(account.serverId, account.userId)
@@ -162,7 +172,7 @@ class Downloads(
 
     fun openAutostartSettings() = background.openAutostartSettings()
 
-    fun freeBytes(): Long = storage.freeBytes()
+    suspend fun freeBytes(): Long = withContext(Dispatchers.IO) { storage.freeBytes() }
 
     /** The downloaded file of the signed-in account's song, or null when it isn't downloaded. */
     suspend fun localFile(trackId: String): File? {
@@ -171,29 +181,36 @@ class Downloads(
         return File(storage.accountDir(account), name)
     }
 
-    /** Queues the songs downloaded collections include, deletes the ones nothing includes, and starts the engine. */
-    suspend fun reconcile(account: Account) = safely {
-        mutex.withLock {
-            dao.enqueueWanted(account.serverId, account.userId)
-            val unwanted = dao.unwanted(account.serverId, account.userId).map { it.trackId }
-            if (unwanted.isNotEmpty()) {
-                unwanted.chunked(IDS_PER_QUERY).forEach { dao.delete(account.serverId, account.userId, it) }
-                val ids = unwanted.toSet()
-                withContext(Dispatchers.IO) {
-                    storage.songFiles(account).filter { DownloadStorage.trackIdOf(it) in ids }.forEach(File::delete)
+    /**
+     * Queues the songs downloaded collections include, deletes the ones nothing includes, and starts the engine.
+     * Failures are dropped: download upkeep must never take the app down, e.g. when signed out meanwhile.
+     */
+    suspend fun reconcile(account: Account) {
+        ignoringFailures {
+            mutex.withLock {
+                dao.enqueueWanted(account.serverId, account.userId)
+                val unwanted = dao.unwanted(account.serverId, account.userId).map { it.trackId }
+                if (unwanted.isNotEmpty()) {
+                    unwanted.chunked(IDS_PER_QUERY).forEach { dao.delete(account.serverId, account.userId, it) }
+                    val ids = unwanted.toSet()
+                    withContext(Dispatchers.IO) {
+                        storage.songFiles(account).filter { DownloadStorage.trackIdOf(it) in ids }.forEach(File::delete)
+                    }
+                    deleteUnusedCovers(account)
                 }
-                deleteUnusedCovers(account)
             }
+            if (hasWork(account)) scheduler.start(settings.wifiOnly.first())
         }
-        if (hasWork(account)) scheduler.start(settings.wifiOnly.first())
     }
 
-    private suspend fun startUp(account: Account) = safely {
-        mutex.withLock {
-            withContext(Dispatchers.IO) { covers.load(account) }
-            verifyFiles(account)
+    private suspend fun startUp(account: Account) {
+        ignoringFailures {
+            mutex.withLock {
+                withContext(Dispatchers.IO) { covers.load(account) }
+                verifyFiles(account)
+            }
+            reconcile(account)
         }
-        reconcile(account)
     }
 
     private suspend fun verifyFiles(account: Account) {
@@ -226,18 +243,7 @@ class Downloads(
 
     private suspend fun hasWork(account: Account): Boolean {
         val summary = dao.summary(account.serverId, account.userId).first()
-        return summary.queued + summary.downloading > 0 ||
-            dao.retryableCount(account.serverId, account.userId, DownloadEngine.MAX_ATTEMPTS) > 0
-    }
-
-    /** Download upkeep must never take the app down, e.g. when the account is signed out while it runs. */
-    private suspend fun safely(block: suspend () -> Unit) {
-        try {
-            block()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-        }
+        return summary.queued + summary.downloading > 0 || engine.hasRetryable(account)
     }
 
     private fun String.forKind(kind: CollectionKind) = if (kind == CollectionKind.Favourites) "" else this

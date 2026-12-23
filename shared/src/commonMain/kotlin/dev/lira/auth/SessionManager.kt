@@ -10,6 +10,8 @@ import dev.lira.sync.SyncRunner
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jellyfin.sdk.api.client.exception.ApiClientException
 import org.jellyfin.sdk.api.client.extensions.sessionApi
@@ -34,7 +36,15 @@ class SessionManager(
 
     val session: Session? get() = (state.value as? AuthState.SignedIn)?.session
 
-    suspend fun restore() {
+    private val restoring = Mutex()
+
+    /** Restores the saved account if nothing has yet, and returns the signed-in session. */
+    suspend fun ensureRestored(): Session? {
+        restoring.withLock { if (state.value == AuthState.Loading) restore() }
+        return session
+    }
+
+    private suspend fun restore() {
         val session = store.load()
         if (session == null) {
             _state.value = AuthState.SignedOut
@@ -66,7 +76,7 @@ class SessionManager(
 
     /** Ends the session on the server when it can be reached, and deletes the account's local data either way. */
     suspend fun signOut() {
-        val session = (state.value as? AuthState.SignedIn)?.session ?: return
+        val session = session ?: return
         syncRunner.cancel()
         withTimeoutOrNull(SIGN_OUT_TIMEOUT) {
             try {

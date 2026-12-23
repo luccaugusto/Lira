@@ -19,3 +19,8 @@ interface SessionStore {
     suspend fun save(session: Session)
     suspend fun clear()
 }
+
+/** Whose library: every row in the database belongs to one account. */
+data class Account(val serverId: String, val userId: String)
+
+val Session.account: Account get() = Account(serverId, userId)

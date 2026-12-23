@@ -15,7 +15,7 @@ class JellyfinDownloadSource(private val streamUrls: StreamUrls, private val art
 
     override fun coverUrl(itemId: String, tag: String) = artwork.remoteUrl(itemId, tag, COVER_PX)
 
-    override fun headers(): Map<String, String> = streamUrls.authorization()?.let { mapOf("Authorization" to it) }.orEmpty()
+    override fun headers(): Map<String, String> = streamUrls.authHeaders()
 
     private companion object {
         const val COVER_PX = 512

@@ -15,20 +15,19 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import dev.lira.auth.AuthState
 import dev.lira.auth.SessionManager
+import dev.lira.auth.account
 import dev.lira.data.db.DownloadSummary
 import dev.lira.downloads.ActiveDownload
 import dev.lira.downloads.DownloadEngine
 import dev.lira.downloads.DownloadScheduler
 import dev.lira.downloads.Downloads
 import dev.lira.downloads.EngineResult
-import dev.lira.sync.account
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.delay
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import java.util.concurrent.TimeUnit
@@ -40,8 +39,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private val downloads: Downloads by inject()
 
     override suspend fun doWork(): Result {
-        if (sessionManager.state.value == AuthState.Loading) sessionManager.restore()
-        val account = sessionManager.session?.account ?: return Result.success()
+        val account = sessionManager.ensureRestored()?.account ?: return Result.success()
         createChannel()
         val foreground = try {
             setForeground(foregroundInfo(null, emptyMap()))
@@ -53,7 +51,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val result = coroutineScope {
             // Only the foreground notification goes away with the worker, so no other one is posted.
             val notifier = if (!foreground) null else launch {
-                combine(downloads.summary(account), engine.active) { summary, active -> summary to active }
+                combine(downloads.summary(account), downloads.active) { summary, active -> summary to active }
                     .conflate()
                     .collect { (summary, active) ->
                         notify(foregroundInfo(summary, active))
@@ -79,7 +77,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     }
 
     private fun foregroundInfo(summary: DownloadSummary?, active: Map<String, ActiveDownload>): ForegroundInfo {
-        val left = summary?.let { it.queued + it.downloading }
+        val left = summary?.left
         val builder = NotificationCompat.Builder(applicationContext, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(if (left != null) "Downloading $left ${if (left == 1) "song" else "songs"}" else "Downloading songs")
@@ -88,9 +86,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             .setSilent(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         active.values.firstOrNull()?.let { builder.setContentText(it.name) }
-        if (summary != null && left != null) {
-            val total = summary.done + left
-            builder.setProgress(total, summary.done, false)
+        if (summary != null) {
+            builder.setProgress(summary.done + summary.left, summary.done, false)
         } else {
             builder.setProgress(0, 0, true)
         }
@@ -106,6 +103,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val manager = applicationContext.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Downloads", NotificationManager.IMPORTANCE_LOW))
     }
+
+    private val DownloadSummary.left: Int get() = queued + downloading
 
     private companion object {
         const val CHANNEL = "downloads"

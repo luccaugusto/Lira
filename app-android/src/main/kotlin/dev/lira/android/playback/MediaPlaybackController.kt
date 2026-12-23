@@ -18,13 +18,11 @@ import dev.lira.playback.Playability
 import dev.lira.playback.QueueManager
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 import java.util.concurrent.ExecutionException
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -42,7 +40,6 @@ class MediaPlaybackController(
     private data class PlayerSnapshot(
         val uid: Long?,
         val isPlaying: Boolean,
-        val isBuffering: Boolean,
         val positionMs: Long,
         val durationMs: Long,
         val error: String?,
@@ -57,7 +54,6 @@ class MediaPlaybackController(
         PlaybackState(
             current = nowPlaying(current.item),
             isPlaying = live?.isPlaying ?: false,
-            isBuffering = live?.isBuffering ?: false,
             positionMs = live?.positionMs ?: this.queue.positionMs,
             durationMs = live?.durationMs?.takeIf { it > 0 } ?: current.item.durationMs ?: 0,
             hasNext = queue.hasNext,
@@ -136,16 +132,7 @@ class MediaPlaybackController(
 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     positionTicker?.cancel()
-                    positionTicker = if (isPlaying) {
-                        scope.launch {
-                            while (true) {
-                                delay(POSITION_TICK)
-                                update(connected)
-                            }
-                        }
-                    } else {
-                        null
-                    }
+                    positionTicker = scope.tickWhile(isPlaying, POSITION_TICK) { update(connected) }
                 }
             })
             pending.forEach { it(connected) }
@@ -158,7 +145,6 @@ class MediaPlaybackController(
         snapshot.value = PlayerSnapshot(
             uid = player.currentMediaItem?.mediaId?.toLongOrNull(),
             isPlaying = !Util.shouldShowPlayButton(player),
-            isBuffering = player.playbackState == Player.STATE_BUFFERING,
             positionMs = player.currentPosition,
             durationMs = player.duration.takeIf { it != C.TIME_UNSET } ?: 0,
             error = player.playerError?.let(::describe),

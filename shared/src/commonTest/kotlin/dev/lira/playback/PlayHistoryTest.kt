@@ -1,8 +1,8 @@
 package dev.lira.playback
 
+import dev.lira.auth.Account
 import dev.lira.data.db.PendingPlayEntity
 import dev.lira.data.db.PlayHistoryDao
-import dev.lira.sync.Account
 import kotlinx.coroutines.test.runTest
 import java.io.IOException
 import kotlin.test.Test

@@ -1,13 +1,9 @@
 package dev.lira.sync
 
+import dev.lira.auth.Account
 import dev.lira.data.db.LibraryDao
 import dev.lira.data.db.PlaylistItemEntity
 import dev.lira.data.db.SyncStateEntity
-import dev.lira.data.jellyfin.toAlbum
-import dev.lira.data.jellyfin.toAlbumCredits
-import dev.lira.data.jellyfin.toArtist
-import dev.lira.data.jellyfin.toPlaylist
-import dev.lira.data.jellyfin.toTrack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -71,11 +67,13 @@ class LibrarySync(
         val state = dao.syncState(account.serverId, account.userId)
         val changesSince = state?.changesSince
         val firstSync = changesSince == null
-        val checkAll = !firstSync && (state.lastDeletionCheck?.let { startedAt - it >= DELETION_CHECK_INTERVAL } ?: true)
+        val lastDeletionCheck = state?.lastDeletionCheck
+        val checkAll = !firstSync && (lastDeletionCheck == null || startedAt - lastDeletionCheck >= DELETION_CHECK_INTERVAL)
+        val fullPass = firstSync || checkAll
         _status.value = SyncStatus.Running(firstSync, null, 0, 0)
 
         var serverTime: Long? = null
-        val kinds = if (firstSync || checkAll) LibraryKind.entries else LibraryKind.entries - LibraryKind.Artists
+        val kinds = if (fullPass) LibraryKind.entries else LibraryKind.entries - LibraryKind.Artists
         for (kind in kinds) {
             val since = if (kind == LibraryKind.Artists) null else changesSince?.minus(OVERLAP)
             var start = 0
@@ -112,7 +110,7 @@ class LibrarySync(
                 userId = account.userId,
                 // The server's own clock, so a phone clock that is off cannot make later syncs skip changes.
                 changesSince = serverTime ?: startedAt,
-                lastDeletionCheck = if (firstSync || checkAll) startedAt else state.lastDeletionCheck,
+                lastDeletionCheck = if (fullPass) startedAt else lastDeletionCheck,
             ),
         )
     }

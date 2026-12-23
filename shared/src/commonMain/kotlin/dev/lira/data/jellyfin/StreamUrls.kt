@@ -4,7 +4,7 @@ import dev.lira.downloads.DownloadQuality
 import org.jellyfin.sdk.api.client.extensions.audioApi
 import java.util.UUID
 
-/** Builds song stream URLs against the current server address. The access token goes in [authorization], not the URL. */
+/** Builds song stream URLs against the current server address. The access token goes in [authHeaders], not the URL. */
 class StreamUrls(private val client: JellyfinClient) {
 
     /** The original file, unconverted. Null while signed out. */
@@ -27,6 +27,7 @@ class StreamUrls(private val client: JellyfinClient) {
         )
     }
 
-    /** The value of the Authorization header that stream requests need. */
-    fun authorization(): String? = client.api.accessToken?.let { "MediaBrowser Token=\"$it\"" }
+    /** The headers that stream requests need; empty while signed out. */
+    fun authHeaders(): Map<String, String> =
+        client.api.accessToken?.let { mapOf("Authorization" to "MediaBrowser Token=\"$it\"") }.orEmpty()
 }

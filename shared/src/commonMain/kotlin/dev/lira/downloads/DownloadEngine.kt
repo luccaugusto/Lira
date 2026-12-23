@@ -1,8 +1,8 @@
 package dev.lira.downloads
 
+import dev.lira.auth.Account
 import dev.lira.data.db.DownloadDao
 import dev.lira.data.db.QueuedDownload
-import dev.lira.sync.Account
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -69,8 +69,11 @@ class DownloadEngine(
             _active.value = emptyMap()
         }
         downloadCovers(account)
-        return if (dao.retryableCount(account.serverId, account.userId, MAX_ATTEMPTS) > 0) EngineResult.RetryLater else EngineResult.Finished
+        return if (hasRetryable(account)) EngineResult.RetryLater else EngineResult.Finished
     }
+
+    /** Whether some failed songs are still to be tried again. */
+    suspend fun hasRetryable(account: Account): Boolean = dao.retryableCount(account.serverId, account.userId, MAX_ATTEMPTS) > 0
 
     private suspend fun claimNext(account: Account): QueuedDownload? = claim.withLock {
         var next = dao.nextQueued(account.serverId, account.userId)
@@ -89,10 +92,7 @@ class DownloadEngine(
             val size = fetch(source.songUrl(song.trackId, quality), part) { bytes, total ->
                 _active.update { it + (song.trackId to ActiveDownload(song.trackId, song.name, bytes, total)) }
             }
-            withContext(Dispatchers.IO) {
-                file.delete()
-                if (!part.renameTo(file)) throw IOException("Couldn't save the file.")
-            }
+            moveIntoPlace(part, file)
             if (dao.markDone(account.serverId, account.userId, song.trackId, file.name, size, quality) == 0) {
                 // The song was removed from downloads while it downloaded.
                 withContext(Dispatchers.IO) { file.delete() }
@@ -122,24 +122,7 @@ class DownloadEngine(
         part.parentFile?.mkdirs()
         val offset = part.length()
         transport.open(url, source.headers(), offset).use { response ->
-            val resume = when (response.status) {
-                206 -> {
-                    if (response.rangeStart != offset) {
-                        part.delete()
-                        throw DownloadFailure("The server sent the wrong part of the file.", retryable = true)
-                    }
-                    true
-                }
-                in 200..299 -> false
-                416 -> {
-                    // The part is already as long as the file, or longer: start over.
-                    part.delete()
-                    throw DownloadFailure("The download has to start over.", retryable = true)
-                }
-                404 -> throw DownloadFailure("The song is no longer on the server.", retryable = false)
-                401, 403 -> throw DownloadFailure("The server refused the download.", retryable = true)
-                else -> throw DownloadFailure("The server answered ${response.status}.", retryable = true)
-            }
+            val resume = resumes(response, part, offset)
             val total = response.totalBytes
             var written = if (resume) offset else 0L
             var lastReport = TimeSource.Monotonic.markNow()
@@ -158,17 +141,48 @@ class DownloadEngine(
                 }
                 out.fd.sync()
             }
-            val size = part.length()
-            if (total != null && size != total) {
-                if (size > total) part.delete()
-                throw DownloadFailure("The download was cut short.", retryable = true)
-            }
-            if (size == 0L) {
-                part.delete()
-                throw DownloadFailure("The server sent an empty file.", retryable = true)
-            }
-            size
+            completeSize(part, total)
         }
+    }
+
+    /** Whether [response] continues [part] from [offset] rather than sending the whole file; throws when it is unusable. */
+    private fun resumes(response: DownloadResponse, part: File, offset: Long): Boolean = when (response.status) {
+        206 -> {
+            if (response.rangeStart != offset) {
+                part.delete()
+                throw DownloadFailure("The server sent the wrong part of the file.", retryable = true)
+            }
+            true
+        }
+        in 200..299 -> false
+        416 -> {
+            // The part is already as long as the file, or longer: start over.
+            part.delete()
+            throw DownloadFailure("The download has to start over.", retryable = true)
+        }
+        404 -> throw DownloadFailure("The song is no longer on the server.", retryable = false)
+        401, 403 -> throw DownloadFailure("The server refused the download.", retryable = true)
+        else -> throw DownloadFailure("The server answered ${response.status}.", retryable = true)
+    }
+
+    /** The size of the downloaded [part], checked against the announced [total]; throws when it is incomplete. */
+    private fun completeSize(part: File, total: Long?): Long {
+        val size = part.length()
+        if (total != null && size != total) {
+            if (size > total) part.delete()
+            throw DownloadFailure("The download was cut short.", retryable = true)
+        }
+        if (size == 0L) {
+            part.delete()
+            throw DownloadFailure("The server sent an empty file.", retryable = true)
+        }
+        return size
+    }
+
+    /** Replaces [file] with the finished [part]. */
+    private suspend fun moveIntoPlace(part: File, file: File) = withContext(Dispatchers.IO) {
+        file.delete()
+        if (!part.renameTo(file)) throw IOException("Couldn't save the file.")
     }
 
     /** Cover art is a nice-to-have: one that fails is tried again on the next run. */
@@ -180,10 +194,7 @@ class DownloadEngine(
             try {
                 withContext(Dispatchers.IO) { part.delete() }
                 fetch(source.coverUrl(key.itemId, key.tag), part) { _, _ -> }
-                withContext(Dispatchers.IO) {
-                    file.delete()
-                    if (!part.renameTo(file)) throw IOException("Couldn't save the cover.")
-                }
+                moveIntoPlace(part, file)
                 covers.added(account, key.itemId, key.tag)
             } catch (e: CancellationException) {
                 throw e

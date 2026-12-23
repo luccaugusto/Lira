@@ -59,34 +59,33 @@ class JellyfinLibrarySource(private val client: JellyfinClient) : LibrarySource 
     override suspend fun itemsByIds(kind: LibraryKind, ids: List<String>) = if (ids.isEmpty()) {
         emptyList()
     } else {
-        val request = itemsRequest(kind).copy(ids = ids.map(UUID::fromString), includeItemTypes = listOf(kind.itemKind))
+        val request = itemsRequest(kind).copy(ids = ids.map(UUID::fromString))
         onNetwork { client.api.libraryApi.getItems(request) }.content.items.filter { kind.accepts(it) }
     }
 
-    override suspend fun ids(kind: LibraryKind): Set<String> = collectIds { start ->
-        when (kind) {
-            LibraryKind.Artists -> client.api.artistApi.getAlbumArtists(
-                GetAlbumArtistsRequest(startIndex = start, limit = ID_PAGE, enableUserData = false, enableImages = false),
-            )
-            else -> client.api.libraryApi.getItems(
-                itemsRequest(kind).copy(
-                    startIndex = start,
-                    limit = ID_PAGE,
-                    fields = emptyList(),
-                    enableUserData = false,
-                    enableImages = false,
-                ),
-            )
-        }
-    }
+    override suspend fun ids(kind: LibraryKind): Set<String> = fetchIds(kind, filters = null)
 
-    override suspend fun favoriteIds(kind: LibraryKind): Set<String> = collectIds { start ->
+    override suspend fun favoriteIds(kind: LibraryKind): Set<String> = fetchIds(kind, filters = listOf(ItemFilter.IS_FAVORITE))
+
+    override suspend fun playlistTrackIds(playlistId: String): List<String> = fetchAll { start ->
+        client.api.playlistApi.getPlaylistItems(
+            GetPlaylistItemsRequest(
+                playlistId = UUID.fromString(playlistId),
+                startIndex = start,
+                limit = ID_PAGE,
+                enableImages = false,
+                enableUserData = false,
+            ),
+        )
+    }.filter { it.type == BaseItemKind.AUDIO }.map { it.id.toString() }
+
+    private suspend fun fetchIds(kind: LibraryKind, filters: List<ItemFilter>?): Set<String> = fetchAll { start ->
         when (kind) {
             LibraryKind.Artists -> client.api.artistApi.getAlbumArtists(
                 GetAlbumArtistsRequest(
                     startIndex = start,
                     limit = ID_PAGE,
-                    filters = listOf(ItemFilter.IS_FAVORITE),
+                    filters = filters,
                     enableUserData = false,
                     enableImages = false,
                 ),
@@ -95,45 +94,24 @@ class JellyfinLibrarySource(private val client: JellyfinClient) : LibrarySource 
                 itemsRequest(kind).copy(
                     startIndex = start,
                     limit = ID_PAGE,
-                    filters = listOf(ItemFilter.IS_FAVORITE),
+                    filters = filters,
                     fields = emptyList(),
                     enableUserData = false,
                     enableImages = false,
                 ),
             )
         }
-    }
+    }.mapTo(mutableSetOf()) { it.id.toString() }
 
-    override suspend fun playlistTrackIds(playlistId: String): List<String> {
-        val ids = mutableListOf<String>()
-        var start = 0
-        do {
-            val page = onNetwork {
-                client.api.playlistApi.getPlaylistItems(
-                    GetPlaylistItemsRequest(
-                        playlistId = UUID.fromString(playlistId),
-                        startIndex = start,
-                        limit = ID_PAGE,
-                        enableImages = false,
-                        enableUserData = false,
-                    ),
-                )
-            }.content
-            page.items.filter { it.type == BaseItemKind.AUDIO }.mapTo(ids) { it.id.toString() }
-            start += page.items.size
-        } while (page.items.isNotEmpty() && start < page.totalRecordCount)
-        return ids
-    }
-
-    private suspend fun collectIds(fetch: suspend (start: Int) -> Response<BaseItemDtoQueryResult>): Set<String> {
-        val ids = mutableSetOf<String>()
+    private suspend fun fetchAll(fetch: suspend (start: Int) -> Response<BaseItemDtoQueryResult>): List<BaseItemDto> {
+        val items = mutableListOf<BaseItemDto>()
         var start = 0
         do {
             val page = onNetwork { fetch(start) }.content
-            page.items.mapTo(ids) { it.id.toString() }
+            items += page.items
             start += page.items.size
         } while (page.items.isNotEmpty() && start < page.totalRecordCount)
-        return ids
+        return items
     }
 
     private fun itemsRequest(kind: LibraryKind) = GetItemsRequest(

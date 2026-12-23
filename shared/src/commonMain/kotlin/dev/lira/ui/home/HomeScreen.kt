@@ -82,42 +82,26 @@ fun HomeScreen(
                     item { EmptyMessage("Your library is empty. Pull down to sync it with the server.") }
                 }
 
-                if (recent.isNotEmpty()) {
-                    item { SectionTitle("Recently added") }
-                    item {
-                        CardRow {
-                            items(recent, key = { it.id }) { AlbumCard(it, { onAlbum(it.id) }, Modifier.width(CardWidth)) }
-                        }
-                    }
-                }
-                if (playlists.isNotEmpty()) {
-                    item { SectionTitle("Playlists") }
-                    item {
-                        CardRow {
-                            items(playlists, key = { it.id }) {
-                                PlaylistCard(it, { onPlaylist(it.id) }, Modifier.width(CardWidth))
-                            }
-                        }
-                    }
-                }
-                if (favorites.isNotEmpty()) {
-                    item { SectionTitle("Favourite albums") }
-                    item {
-                        CardRow {
-                            items(favorites, key = { it.id }) { AlbumCard(it, { onAlbum(it.id) }, Modifier.width(CardWidth)) }
-                        }
-                    }
-                }
+                cardSection("Recently added", recent, { it.id }) { album, modifier -> AlbumCard(album, { onAlbum(album.id) }, modifier) }
+                cardSection("Playlists", playlists, { it.id }) { playlist, modifier -> PlaylistCard(playlist, { onPlaylist(playlist.id) }, modifier) }
+                cardSection("Favourite albums", favorites, { it.id }) { album, modifier -> AlbumCard(album, { onAlbum(album.id) }, modifier) }
             }
         }
     }
 }
 
-@Composable
-private fun CardRow(content: LazyListScope.() -> Unit) {
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        content = content,
-    )
+/** A titled row of cards that scrolls sideways; nothing when [entries] is empty. */
+private fun <T> LazyListScope.cardSection(
+    title: String,
+    entries: List<T>,
+    key: (T) -> Any,
+    card: @Composable (T, Modifier) -> Unit,
+) {
+    if (entries.isEmpty()) return
+    item { SectionTitle(title) }
+    item {
+        LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            items(entries, key = key) { card(it, Modifier.width(CardWidth)) }
+        }
+    }
 }

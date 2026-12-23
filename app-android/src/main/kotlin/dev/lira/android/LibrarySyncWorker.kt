@@ -8,10 +8,9 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import dev.lira.auth.AuthState
 import dev.lira.auth.SessionManager
+import dev.lira.auth.account
 import dev.lira.sync.SyncRunner
-import dev.lira.sync.account
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import java.util.concurrent.TimeUnit
@@ -22,8 +21,7 @@ class LibrarySyncWorker(context: Context, params: WorkerParameters) : CoroutineW
     private val syncRunner: SyncRunner by inject()
 
     override suspend fun doWork(): Result {
-        if (sessionManager.state.value == AuthState.Loading) sessionManager.restore()
-        val session = sessionManager.session ?: return Result.success()
+        val session = sessionManager.ensureRestored() ?: return Result.success()
         syncRunner.syncNow(session.account)
         return Result.success()
     }

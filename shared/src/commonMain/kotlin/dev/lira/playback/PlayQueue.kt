@@ -53,6 +53,15 @@ data class PlayQueue<T>(
 
     val hasNext: Boolean get() = current != null && (added.isNotEmpty() || upcoming.isNotEmpty() || repeat != RepeatMode.Off)
 
+    /** The first entry after the current one whose song matches [predicate], wrapping around when repeating all. */
+    fun nextWhere(predicate: (T) -> Boolean): QueueEntry<T>? {
+        if (current == null) return null
+        val flat = flat
+        val after = flat.drop(currentIndex + 1)
+        val before = if (repeat == RepeatMode.All) flat.take(currentIndex) else emptyList()
+        return (after + before).firstOrNull { predicate(it.item) }
+    }
+
     /**
      * Replaces the source with [items], keeping the added songs. Starts at [startIndex], or at the first song;
      * with shuffle on, the rest are shuffled, and without [startIndex] the first song is random too.

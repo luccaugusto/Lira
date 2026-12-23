@@ -1,5 +1,6 @@
 package dev.lira.sync
 
+import dev.lira.auth.Account
 import dev.lira.data.db.AlbumArtistEntity
 import dev.lira.data.db.AlbumEntity
 import dev.lira.data.db.ArtistEntity

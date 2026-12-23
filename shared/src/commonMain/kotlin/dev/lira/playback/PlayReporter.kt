@@ -1,12 +1,12 @@
 package dev.lira.playback
 
+import dev.lira.auth.Account
 import dev.lira.auth.SessionManager
-import dev.lira.data.jellyfin.Connectivity
+import dev.lira.auth.account
+import dev.lira.connectivity.Connectivity
 import dev.lira.data.jellyfin.JellyfinClient
 import dev.lira.data.jellyfin.onNetwork
-import dev.lira.sync.Account
-import dev.lira.sync.account
-import kotlinx.coroutines.CancellationException
+import dev.lira.util.ignoringFailures
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,8 +21,8 @@ import org.jellyfin.sdk.model.api.PlaybackStartInfo
 import org.jellyfin.sdk.model.api.PlaybackStopInfo
 import org.jellyfin.sdk.model.api.RepeatMode
 import java.util.UUID
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 sealed interface PlayReport {
@@ -41,29 +41,29 @@ private const val PLAYED_FRACTION = 0.9
 
 /** Turns snapshots of the player into the start, progress and stop reports Jellyfin expects. */
 class PlayReportTracker(private val progressIntervalMs: Long = 10_000) {
-    private var trackId: String? = null
-    private var positionMs = 0L
-    private var durationMs: Long? = null
-    private var isPaused = false
+    private var lastTrackId: String? = null
+    private var lastPositionMs = 0L
+    private var lastDurationMs: Long? = null
+    private var lastPaused = false
     private var lastReportAtMs = 0L
 
     /** [trackId] is null when nothing is loaded or playback has ended. */
     fun onSnapshot(trackId: String?, positionMs: Long, durationMs: Long?, isPaused: Boolean, nowMs: Long): List<PlayReport> {
         val reports = buildList {
-            val previous = this@PlayReportTracker.trackId
+            val previous = lastTrackId
             if (trackId != previous) {
-                if (previous != null) add(PlayReport.Stopped(previous, this@PlayReportTracker.positionMs, this@PlayReportTracker.durationMs))
+                if (previous != null) add(PlayReport.Stopped(previous, lastPositionMs, lastDurationMs))
                 if (trackId != null) add(PlayReport.Started(trackId, positionMs, isPaused))
             } else if (trackId != null) {
                 val due = !isPaused && nowMs - lastReportAtMs >= progressIntervalMs
-                if (isPaused != this@PlayReportTracker.isPaused || due) add(PlayReport.Progress(trackId, positionMs, isPaused))
+                if (isPaused != lastPaused || due) add(PlayReport.Progress(trackId, positionMs, isPaused))
             }
         }
         if (reports.isNotEmpty()) lastReportAtMs = nowMs
-        this.trackId = trackId
-        this.positionMs = positionMs
-        this.durationMs = durationMs
-        this.isPaused = isPaused
+        lastTrackId = trackId
+        lastPositionMs = positionMs
+        lastDurationMs = durationMs
+        lastPaused = isPaused
         return reports
     }
 
@@ -72,9 +72,9 @@ class PlayReportTracker(private val progressIntervalMs: Long = 10_000) {
      * short of the end. The next snapshot starts a new play, even of the same song.
      */
     fun onEnded(positionMs: Long): List<PlayReport> {
-        val trackId = trackId ?: return emptyList()
-        this.trackId = null
-        return listOf(PlayReport.Stopped(trackId, positionMs, durationMs))
+        val trackId = lastTrackId ?: return emptyList()
+        lastTrackId = null
+        return listOf(PlayReport.Stopped(trackId, positionMs, lastDurationMs))
     }
 }
 
@@ -125,7 +125,7 @@ class PlayReporter(
     private suspend fun send(report: PlayReport): Boolean {
         val itemId = UUID.fromString(report.trackId)
         val ticks = report.positionMs * TICKS_PER_MS
-        return try {
+        return ignoringFailures {
             withTimeoutOrNull(SEND_TIMEOUT) {
                 onNetwork {
                     when (report) {
@@ -159,12 +159,8 @@ class PlayReporter(
                     }
                 }
                 true
-            } ?: false
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            false
-        }
+            }
+        } ?: false
     }
 
     private companion object {

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.cachedIn
 import dev.lira.auth.SessionManager
+import dev.lira.auth.account
 import dev.lira.data.db.CollectionKind
 import dev.lira.data.db.TrackEntity
 import dev.lira.downloads.CollectionStatus
@@ -12,17 +13,23 @@ import dev.lira.library.LibraryRepository
 import dev.lira.playback.PlaybackController
 import dev.lira.sync.SyncRunner
 import dev.lira.sync.SyncStatus
-import dev.lira.sync.account
+import dev.lira.ui.stateIn
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-enum class LibraryTab(val title: String) { Playlists("Playlists"), Albums("Albums"), Artists("Artists"), Songs("Songs"), Favourites("Favourites") }
+enum class LibraryTab(val title: String, val emptyText: String, val emptyDownloadedText: String = NothingDownloaded) {
+    Playlists("Playlists", "No playlists yet."),
+    Albums("Albums", "No albums yet."),
+    Artists("Artists", "No artists yet."),
+    Songs("Songs", "No songs yet."),
+    Favourites("Favourites", "Songs you mark as favourite in Jellyfin show up here.", "No downloaded favourites."),
+}
+
+private const val NothingDownloaded = "Nothing downloaded here yet. Download albums and playlists from their pages."
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LibraryViewModel(
@@ -51,7 +58,7 @@ class LibraryViewModel(
     val favouriteSongs = _downloadedOnly.flatMapLatest { library.tracks(account, favoritesOnly = true, downloadedOnly = it) }
         .cachedIn(viewModelScope)
     val favouritesDownload: StateFlow<CollectionStatus?> = downloads.status(account, CollectionKind.Favourites, "")
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+        .stateIn(this, null)
 
     fun selectTab(tab: LibraryTab) {
         _tab.value = tab
@@ -74,9 +81,7 @@ class LibraryViewModel(
     fun addToQueue(track: TrackEntity) = playback.addToQueue(listOf(track))
 
     fun downloadFavourites(on: Boolean) {
-        viewModelScope.launch {
-            if (on) downloads.add(account, CollectionKind.Favourites, "") else downloads.remove(account, CollectionKind.Favourites, "")
-        }
+        viewModelScope.launch { downloads.setDownloaded(account, CollectionKind.Favourites, "", on) }
     }
 
     private companion object {

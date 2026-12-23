@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.lira.auth.AuthState
 import dev.lira.auth.SessionManager
+import dev.lira.auth.account
 import dev.lira.data.db.LibraryCounts
 import dev.lira.data.jellyfin.JellyfinConnector
 import dev.lira.data.jellyfin.Reachability
@@ -12,13 +13,11 @@ import dev.lira.data.jellyfin.ServerReachability
 import dev.lira.library.LibraryRepository
 import dev.lira.sync.SyncRunner
 import dev.lira.sync.SyncStatus
-import dev.lira.sync.account
+import dev.lira.ui.stateIn
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 sealed interface AddressChange {
@@ -38,14 +37,14 @@ class AccountViewModel(
     val session = checkNotNull(sessionManager.session)
     val serverUrl: StateFlow<String> = sessionManager.state
         .map { (it as? AuthState.SignedIn)?.session?.serverUrl ?: session.serverUrl }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), session.serverUrl)
+        .stateIn(this, session.serverUrl)
 
     private val _addressChange = MutableStateFlow<AddressChange>(AddressChange.Idle)
     val addressChange: StateFlow<AddressChange> = _addressChange.asStateFlow()
     val reachabilityState: StateFlow<Reachability> = reachability.state
     val syncStatus: StateFlow<SyncStatus> = syncRunner.status
     val counts: StateFlow<LibraryCounts?> = library.counts(session.account)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+        .stateIn(this, null)
 
     fun recheck() {
         viewModelScope.launch { reachability.check() }

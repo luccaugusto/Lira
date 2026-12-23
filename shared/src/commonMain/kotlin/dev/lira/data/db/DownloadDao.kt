@@ -107,6 +107,13 @@ private const val WANTED = """
     )
 """
 
+/** [CollectionProgress] over the account's tracks `t`; callers append AND conditions. Binds :serverId and :userId. */
+private const val PROGRESS = """
+    SELECT COUNT(*) AS total, COALESCE(SUM(d.state = 'Done'), 0) AS done FROM tracks t
+    LEFT JOIN downloads d ON d.serverId = t.serverId AND d.userId = t.userId AND d.trackId = t.id
+    WHERE t.serverId = :serverId AND t.userId = :userId
+"""
+
 /** Downloads of one account. Every query is scoped to a server and user. */
 @Dao
 interface DownloadDao {
@@ -119,9 +126,6 @@ interface DownloadDao {
 
     @Query("DELETE FROM download_collections WHERE serverId = :serverId AND userId = :userId")
     suspend fun removeAllCollections(serverId: String, userId: String)
-
-    @Query("SELECT COUNT(*) FROM download_collections")
-    suspend fun collectionCountAllAccounts(): Int
 
     @Query(
         """
@@ -282,33 +286,19 @@ interface DownloadDao {
 
     // Progress of one collection, for its page.
 
-    @Query(
-        """
-        SELECT COUNT(*) AS total, COALESCE(SUM(d.state = 'Done'), 0) AS done FROM tracks t
-        LEFT JOIN downloads d ON d.serverId = t.serverId AND d.userId = t.userId AND d.trackId = t.id
-        WHERE t.serverId = :serverId AND t.userId = :userId AND t.albumId = :albumId
-        """,
-    )
+    @Query("$PROGRESS AND t.albumId = :albumId")
     fun albumProgress(serverId: String, userId: String, albumId: String): Flow<CollectionProgress>
 
     @Query(
         """
-        SELECT COUNT(*) AS total, COALESCE(SUM(d.state = 'Done'), 0) AS done FROM tracks t
-        LEFT JOIN downloads d ON d.serverId = t.serverId AND d.userId = t.userId AND d.trackId = t.id
-        WHERE t.serverId = :serverId AND t.userId = :userId AND t.id IN (
+        $PROGRESS AND t.id IN (
             SELECT trackId FROM playlist_items WHERE serverId = :serverId AND userId = :userId AND playlistId = :playlistId
         )
         """,
     )
     fun playlistProgress(serverId: String, userId: String, playlistId: String): Flow<CollectionProgress>
 
-    @Query(
-        """
-        SELECT COUNT(*) AS total, COALESCE(SUM(d.state = 'Done'), 0) AS done FROM tracks t
-        LEFT JOIN downloads d ON d.serverId = t.serverId AND d.userId = t.userId AND d.trackId = t.id
-        WHERE t.serverId = :serverId AND t.userId = :userId AND t.isFavorite = 1
-        """,
-    )
+    @Query("$PROGRESS AND t.isFavorite = 1")
     fun favouritesProgress(serverId: String, userId: String): Flow<CollectionProgress>
 
     @Transaction

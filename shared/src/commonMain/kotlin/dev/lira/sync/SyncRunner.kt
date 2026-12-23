@@ -1,5 +1,6 @@
 package dev.lira.sync
 
+import dev.lira.auth.Account
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job

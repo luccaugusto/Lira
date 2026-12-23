@@ -1,7 +1,9 @@
-package dev.lira.data.jellyfin
+package dev.lira.connectivity
 
 import dev.lira.auth.AuthState
 import dev.lira.auth.SessionManager
+import dev.lira.data.jellyfin.Reachability
+import dev.lira.data.jellyfin.ServerReachability
 import dev.lira.sync.SyncRunner
 import dev.lira.sync.SyncStatus
 import kotlinx.coroutines.CoroutineScope

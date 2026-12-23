@@ -1,11 +1,11 @@
-package dev.lira.data.jellyfin
+package dev.lira.sync
 
+import dev.lira.auth.Account
 import dev.lira.data.db.AlbumArtistEntity
 import dev.lira.data.db.AlbumEntity
 import dev.lira.data.db.ArtistEntity
 import dev.lira.data.db.PlaylistEntity
 import dev.lira.data.db.TrackEntity
-import dev.lira.sync.Account
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.ImageType
 import java.time.LocalDateTime
@@ -14,6 +14,12 @@ import java.time.ZoneOffset
 private const val TICKS_PER_MS = 10_000
 
 /** Jellyfin sends dates as UTC without an offset. */
+private val BaseItemDto.primaryImageTag: String?
+    get() = imageTags?.get(ImageType.PRIMARY)
+
+private val BaseItemDto.sortKey: String
+    get() = sortName ?: name.orEmpty()
+
 internal fun LocalDateTime.toEpochMs(): Long = toInstant(ZoneOffset.UTC).toEpochMilli()
 
 internal fun BaseItemDto.toArtist(account: Account) = ArtistEntity(
@@ -21,8 +27,8 @@ internal fun BaseItemDto.toArtist(account: Account) = ArtistEntity(
     userId = account.userId,
     id = id.toString(),
     name = name.orEmpty(),
-    sortName = sortName ?: name.orEmpty(),
-    imageTag = imageTags?.get(ImageType.PRIMARY),
+    sortName = sortKey,
+    imageTag = primaryImageTag,
     isFavorite = userData?.isFavorite == true,
 )
 
@@ -31,10 +37,10 @@ internal fun BaseItemDto.toAlbum(account: Account) = AlbumEntity(
     userId = account.userId,
     id = id.toString(),
     name = name.orEmpty(),
-    sortName = sortName ?: name.orEmpty(),
+    sortName = sortKey,
     artistName = albumArtist ?: albumArtists.orEmpty().mapNotNull { it.name }.joinToString(", "),
     year = productionYear,
-    imageTag = imageTags?.get(ImageType.PRIMARY),
+    imageTag = primaryImageTag,
     isFavorite = userData?.isFavorite == true,
     dateCreated = dateCreated?.toEpochMs(),
 )
@@ -47,7 +53,7 @@ internal fun BaseItemDto.toAlbumCredits(account: Account): List<AlbumArtistEntit
         }
 
 internal fun BaseItemDto.toTrack(account: Account): TrackEntity {
-    val ownTag = imageTags?.get(ImageType.PRIMARY)
+    val ownTag = primaryImageTag
     val albumTag = albumPrimaryImageTag
     val (imageItemId, imageTag) = when {
         ownTag != null -> id.toString() to ownTag
@@ -77,6 +83,6 @@ internal fun BaseItemDto.toPlaylist(account: Account) = PlaylistEntity(
     userId = account.userId,
     id = id.toString(),
     name = name.orEmpty(),
-    sortName = sortName ?: name.orEmpty(),
-    imageTag = imageTags?.get(ImageType.PRIMARY),
+    sortName = sortKey,
+    imageTag = primaryImageTag,
 )

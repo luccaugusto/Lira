@@ -206,4 +206,25 @@ class PlayQueueTest {
         val queue = PlayQueue<String>().start(album, 0, "Album").add(listOf("x"))
         assertEquals(queue.flat.map { it.uid }, queue.mapNotNull { it.uppercase() }.flat.map { it.uid })
     }
+
+    @Test
+    fun nextWhereFindsTheFirstMatchAfterTheCurrentSong() {
+        val queue = PlayQueue<String>().start(album, 1, "Album").add(listOf("x"))
+        assertEquals("x", queue.nextWhere { true }?.item)
+        assertEquals("d", queue.nextWhere { it == "d" || it == "e" }?.item)
+    }
+
+    @Test
+    fun nextWhereSkipsTheCurrentSongAndDoesNotWrapWithoutRepeatAll() {
+        val queue = PlayQueue<String>().start(album, 2, "Album")
+        assertNull(queue.nextWhere { it == "a" || it == "c" })
+        assertNull(queue.setRepeat(RepeatMode.One).nextWhere { it == "a" })
+    }
+
+    @Test
+    fun nextWhereWrapsAroundWithRepeatAll() {
+        val queue = PlayQueue<String>().start(album, 2, "Album").setRepeat(RepeatMode.All)
+        assertEquals("b", queue.nextWhere { it == "b" }?.item)
+        assertNull(queue.nextWhere { it == "c" })
+    }
 }

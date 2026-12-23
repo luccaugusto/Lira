@@ -11,6 +11,12 @@ import kotlin.test.assertTrue
 class PlayReportTrackerTest {
     private val tracker = PlayReportTracker(progressIntervalMs = 10_000)
 
+    /** Starts song "a" and plays it up to [positionMs]. */
+    private fun playA(positionMs: Long) {
+        tracker.onSnapshot("a", 0, 60_000, isPaused = false, nowMs = 0)
+        tracker.onSnapshot("a", positionMs, 60_000, isPaused = false, nowMs = positionMs)
+    }
+
     @Test
     fun startingASongReportsStart() {
         assertEquals(listOf(Started("a", 0, isPaused = false)), tracker.onSnapshot("a", 0, 60_000, isPaused = false, nowMs = 0))
@@ -18,8 +24,7 @@ class PlayReportTrackerTest {
 
     @Test
     fun changingSongStopsThePreviousAtItsLastPosition() {
-        tracker.onSnapshot("a", 0, 60_000, isPaused = false, nowMs = 0)
-        tracker.onSnapshot("a", 4_000, 60_000, isPaused = false, nowMs = 4_000)
+        playA(4_000)
         assertEquals(
             listOf(Stopped("a", 4_000, 60_000), Started("b", 0, isPaused = false)),
             tracker.onSnapshot("b", 0, 30_000, isPaused = false, nowMs = 5_000),
@@ -44,8 +49,7 @@ class PlayReportTrackerTest {
 
     @Test
     fun stoppingPlaybackReportsStop() {
-        tracker.onSnapshot("a", 0, 60_000, isPaused = false, nowMs = 0)
-        tracker.onSnapshot("a", 3_000, 60_000, isPaused = false, nowMs = 3_000)
+        playA(3_000)
         assertEquals(listOf(Stopped("a", 3_000, 60_000)), tracker.onSnapshot(null, 0, null, isPaused = true, nowMs = 4_000))
         assertEquals(emptyList(), tracker.onSnapshot(null, 0, null, isPaused = true, nowMs = 5_000))
     }

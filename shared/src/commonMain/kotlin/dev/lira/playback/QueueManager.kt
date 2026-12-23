@@ -1,14 +1,14 @@
 package dev.lira.playback
 
+import dev.lira.auth.Account
 import dev.lira.auth.AuthState
 import dev.lira.auth.SessionManager
+import dev.lira.auth.account
 import dev.lira.data.db.LibraryDao
 import dev.lira.data.db.PlayQueueEntity
 import dev.lira.data.db.QueueDao
 import dev.lira.data.db.TrackEntity
-import dev.lira.sync.Account
-import dev.lira.sync.account
-import kotlinx.coroutines.CancellationException
+import dev.lira.util.ignoringFailures
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -88,7 +88,8 @@ class QueueManager(
     fun savePosition(positionMs: Long) {
         this.positionMs = positionMs
         val account = account ?: return
-        scope.launch { ignoreFailure { queues.savePosition(account.serverId, account.userId, positionMs) } }
+        // A save can race sign-out, which deletes the account it belongs to.
+        scope.launch { ignoringFailures { queues.savePosition(account.serverId, account.userId, positionMs) } }
     }
 
     private fun edit(change: (PlayQueue<TrackEntity>) -> PlayQueue<TrackEntity>) {
@@ -127,17 +128,7 @@ class QueueManager(
 
     private suspend fun save(account: Account, queue: PlayQueue<TrackEntity>) {
         val json = withContext(Dispatchers.Default) { Json.encodeToString(serializer, queue.mapNotNull { it.id }) }
-        ignoreFailure { queues.save(PlayQueueEntity(account.serverId, account.userId, json, positionMs)) }
-    }
-
-    /** A save can race sign-out, which deletes the account it belongs to. */
-    private suspend fun ignoreFailure(block: suspend () -> Unit) {
-        try {
-            block()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-        }
+        ignoringFailures { queues.save(PlayQueueEntity(account.serverId, account.userId, json, positionMs)) }
     }
 
     private companion object {

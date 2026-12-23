@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
@@ -15,11 +16,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,7 +37,7 @@ import dev.lira.playback.PlayQueue
 import dev.lira.playback.PlaybackController
 import dev.lira.playback.QueueEntry
 import dev.lira.playback.QueueManager
-import dev.lira.ui.components.BackButton
+import dev.lira.ui.components.BackScaffold
 import dev.lira.ui.components.Cover
 import dev.lira.ui.components.DragHandleIcon
 import dev.lira.ui.components.EmptyMessage
@@ -64,67 +63,64 @@ private typealias Entry = QueueEntry<TrackEntity>
  * The current song, then "Next in queue" (added songs) and "Next from" (the rest of the source). Songs are
  * dragged within their part to reorder and swiped away to remove; tapping one plays it.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QueueScreen(onBack: () -> Unit, viewModel: QueueViewModel = koinViewModel()) {
     val queue by viewModel.queue.collectAsStateWithLifecycle()
 
-    // A drag reorders these copies and is saved to the queue once, when it ends.
-    var added by remember { mutableStateOf(queue.added) }
-    var upcoming by remember { mutableStateOf(queue.upcoming) }
-    var dragging by remember { mutableStateOf(false) }
-    LaunchedEffect(queue, dragging) {
-        if (!dragging) {
-            added = queue.added
-            upcoming = queue.upcoming
-        }
-    }
+    // A drag reorders this copy of (added, upcoming); it is saved to the queue once, when the drag ends.
+    var draft by remember { mutableStateOf<Pair<List<Entry>, List<Entry>>?>(null) }
+    val added = draft?.first ?: queue.added
+    val upcoming = draft?.second ?: queue.upcoming
 
     val listState = rememberLazyListState()
     val reorderState = rememberReorderableLazyListState(listState) { from, to ->
-        val inAdded = added.any { it.uid == from.key }
-        val list = if (inAdded) added else upcoming
+        val (draftAdded, draftUpcoming) = draft ?: return@rememberReorderableLazyListState
+        val inAdded = draftAdded.any { it.uid == from.key }
+        val list = if (inAdded) draftAdded else draftUpcoming
         val fromIndex = list.indexOfFirst { it.uid == from.key }
         val toIndex = list.indexOfFirst { it.uid == to.key }
         if (fromIndex < 0 || toIndex < 0) return@rememberReorderableLazyListState
         val moved = list.toMutableList().apply { add(toIndex, removeAt(fromIndex)) }
-        if (inAdded) added = moved else upcoming = moved
+        draft = if (inAdded) moved to draftUpcoming else draftAdded to moved
+    }
+
+    fun onDragStarted() {
+        draft = queue.added to queue.upcoming
     }
 
     fun onDragStopped(uid: Long) {
-        dragging = false
-        val inAdded = added.any { it.uid == uid }
+        val (draftAdded, draftUpcoming) = draft ?: return
+        draft = null
+        val inAdded = draftAdded.any { it.uid == uid }
         val before = if (inAdded) queue.added else queue.upcoming
-        val after = if (inAdded) added else upcoming
+        val after = if (inAdded) draftAdded else draftUpcoming
         val from = before.indexOfFirst { it.uid == uid }
         val to = after.indexOfFirst { it.uid == uid }
         if (from < 0 || to < 0 || from == to) return
         if (inAdded) viewModel.moveAdded(from, to) else viewModel.moveUpcoming(from, to)
     }
 
-    Scaffold(topBar = { TopAppBar(title = { Text("Queue") }, navigationIcon = { BackButton(onBack) }) }) { padding ->
+    fun LazyListScope.reorderableRows(entries: List<Entry>) = items(entries, key = { it.uid }) { entry ->
+        ReorderableItem(reorderState, key = entry.uid) {
+            DismissibleQueueRow(entry, viewModel, onDragStarted = ::onDragStarted, onDragStopped = ::onDragStopped)
+        }
+    }
+
+    BackScaffold("Queue", onBack) { padding ->
         val current = queue.current
         if (current == null) {
             EmptyMessage("Nothing is playing.", Modifier.padding(padding))
-            return@Scaffold
+            return@BackScaffold
         }
         LazyColumn(state = listState, contentPadding = padding, modifier = Modifier.fillMaxSize()) {
             item(key = "now") { SectionTitle("Now playing") }
             item(key = current.uid) { QueueRow(current, onClick = {}) }
 
             if (added.isNotEmpty()) item(key = "added") { SectionTitle("Next in queue") }
-            items(added, key = { it.uid }) { entry ->
-                ReorderableItem(reorderState, key = entry.uid) {
-                    DismissibleQueueRow(entry, viewModel, onDragStarted = { dragging = true }, onDragStopped = ::onDragStopped)
-                }
-            }
+            reorderableRows(added)
 
             if (upcoming.isNotEmpty()) item(key = "upcoming") { SectionTitle("Next from: ${queue.sourceName.orEmpty()}") }
-            items(upcoming, key = { it.uid }) { entry ->
-                ReorderableItem(reorderState, key = entry.uid) {
-                    DismissibleQueueRow(entry, viewModel, onDragStarted = { dragging = true }, onDragStopped = ::onDragStopped)
-                }
-            }
+            reorderableRows(upcoming)
         }
     }
 }

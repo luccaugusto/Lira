@@ -1,6 +1,6 @@
 package dev.lira.downloads
 
-import dev.lira.sync.Account
+import dev.lira.auth.Account
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 

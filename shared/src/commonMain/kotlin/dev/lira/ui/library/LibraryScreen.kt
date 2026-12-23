@@ -82,37 +82,38 @@ fun LibraryScreen(
                 onRefresh = viewModel::refresh,
                 modifier = Modifier.fillMaxSize(),
             ) {
+                val emptyText = if (downloadedOnly) tab.emptyDownloadedText else tab.emptyText
                 when (tab) {
                     LibraryTab.Playlists -> PagedList(
                         viewModel.playlists.collectAsLazyPagingItems(),
                         { it.id },
-                        if (downloadedOnly) NothingDownloaded else "No playlists yet.",
+                        emptyText,
                     ) { _, playlist ->
                         PlaylistListRow(playlist) { onPlaylist(playlist.id) }
                     }
                     LibraryTab.Albums -> AlbumGrid(
                         viewModel.albums.collectAsLazyPagingItems(),
-                        if (downloadedOnly) NothingDownloaded else "No albums yet.",
+                        emptyText,
                         onAlbum,
                     )
                     LibraryTab.Artists -> PagedList(
                         viewModel.artists.collectAsLazyPagingItems(),
                         { it.id },
-                        if (downloadedOnly) NothingDownloaded else "No artists yet.",
+                        emptyText,
                     ) { _, artist ->
                         ArtistRow(artist) { onArtist(artist.id) }
                     }
                     LibraryTab.Songs -> PagedList(
                         viewModel.songs.collectAsLazyPagingItems(),
                         { it.id },
-                        if (downloadedOnly) NothingDownloaded else "No songs yet.",
+                        emptyText,
                     ) { index, track ->
                         TrackRow(track, onClick = { viewModel.playSongs(index, favoritesOnly = false) }, onAddToQueue = { viewModel.addToQueue(track) })
                     }
                     LibraryTab.Favourites -> PagedList(
                         viewModel.favouriteSongs.collectAsLazyPagingItems(),
                         { it.id },
-                        if (downloadedOnly) "No downloaded favourites." else "Songs you mark as favourite in Jellyfin show up here.",
+                        emptyText,
                         header = { FavouritesDownload(favouritesDownload, viewModel::downloadFavourites) },
                     ) { index, track ->
                         TrackRow(track, onClick = { viewModel.playSongs(index, favoritesOnly = true) }, onAddToQueue = { viewModel.addToQueue(track) })
@@ -170,8 +171,6 @@ private fun AlbumGrid(items: LazyPagingItems<AlbumEntity>, emptyText: String, on
         }
     }
 }
-
-private const val NothingDownloaded = "Nothing downloaded here yet. Download albums and playlists from their pages."
 
 private val LazyPagingItems<*>.isLoaded: Boolean
     get() = loadState.refresh is LoadState.NotLoading

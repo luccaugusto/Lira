@@ -9,12 +9,15 @@ GRADLE := ./gradlew --console=plain
 ADB := $(ANDROID_SDK_DIR)/platform-tools/adb
 DEBUG_APK := app-android/build/outputs/apk/debug/app-android-debug.apk
 
-.PHONY: all test debug release install clean stop
+.PHONY: all test repetitions debug release install clean stop
 
 all: test debug
 
 test:
 	$(GRADLE) :shared:testAndroidHostTest
+
+repetitions:
+	scripts/find-repetitions.py
 
 debug:
 	$(GRADLE) :app-android:assembleDebug

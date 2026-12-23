@@ -4,13 +4,13 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.PagingSource
+import dev.lira.auth.Account
 import dev.lira.data.db.AlbumEntity
 import dev.lira.data.db.ArtistEntity
 import dev.lira.data.db.LibraryDao
 import dev.lira.data.db.PlaylistRow
 import dev.lira.data.db.PlaylistTrackRow
 import dev.lira.data.db.TrackEntity
-import dev.lira.sync.Account
 import kotlinx.coroutines.flow.Flow
 
 data class SearchResults(

@@ -10,6 +10,7 @@ Needs JDK 21 and the Android SDK (platform 37.2). `scripts/setup-toolchain.sh` i
 make            # unit tests + debug APK
 make install    # build and install the debug APK on a USB-connected phone
 make release    # release APK (signed when keystore.properties is set up)
+make repetitions  # list repeated Kotlin code (scripts/find-repetitions.py --help)
 ```
 
 The Makefile points Gradle at the JDK and SDK from the setup script, whatever `JAVA_HOME` your shell exports. Override with `make LIRA_JDK_DIR=… ANDROID_SDK_DIR=…`.

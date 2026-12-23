@@ -12,8 +12,8 @@ import dev.lira.android.downloads.AndroidBackgroundAccess
 import dev.lira.android.downloads.WorkManagerDownloadScheduler
 import dev.lira.android.playback.MediaPlaybackController
 import dev.lira.auth.SessionStore
+import dev.lira.connectivity.NetworkMonitor
 import dev.lira.data.db.AppDatabase
-import dev.lira.data.jellyfin.NetworkMonitor
 import dev.lira.downloads.BackgroundAccess
 import dev.lira.downloads.DownloadScheduler
 import dev.lira.downloads.DownloadStorage

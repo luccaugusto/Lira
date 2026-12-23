@@ -1,22 +1,20 @@
 package dev.lira.ui.search
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
 import dev.lira.auth.SessionManager
+import dev.lira.auth.account
 import dev.lira.data.db.TrackEntity
 import dev.lira.library.LibraryRepository
 import dev.lira.library.SearchResults
 import dev.lira.playback.PlaybackController
-import dev.lira.sync.account
+import dev.lira.ui.stateIn
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.mapLatest
-import kotlinx.coroutines.flow.stateIn
 
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
 class SearchViewModel(
@@ -32,7 +30,7 @@ class SearchViewModel(
     val results: StateFlow<SearchResults> = _query
         .debounce(150)
         .mapLatest { library.search(account, it) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchResults())
+        .stateIn(this, SearchResults())
 
     fun onQueryChange(value: String) {
         _query.value = value

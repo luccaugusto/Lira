@@ -18,7 +18,6 @@ data class PlaybackState(
     val current: NowPlaying? = null,
     /** True while playing and while waiting to play (buffering), so the play/pause button doesn't flicker. */
     val isPlaying: Boolean = false,
-    val isBuffering: Boolean = false,
     val positionMs: Long = 0,
     val durationMs: Long = 0,
     val hasNext: Boolean = false,

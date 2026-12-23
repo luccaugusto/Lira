@@ -1,13 +1,13 @@
 package dev.lira.downloads
 
-import dev.lira.sync.Account
+import dev.lira.auth.Account
 import java.io.File
 
 /**
  * Where downloaded songs and their cover art are stored: one folder per account under [root].
  * A song's file is named after the song and its quality; while it downloads, it has a `.part` suffix.
  */
-class DownloadStorage(val root: File) {
+class DownloadStorage(private val root: File) {
 
     fun accountDir(account: Account): File = File(File(root, account.serverId.safe()), account.userId.safe())
 
@@ -42,7 +42,7 @@ class DownloadStorage(val root: File) {
     fun freeBytes(): Long = root.apply { mkdirs() }.usableSpace
 
     companion object {
-        const val PART = ".part"
+        private const val PART = ".part"
         private const val COVERS = "covers"
 
         /** The song a file in an account's folder belongs to. */

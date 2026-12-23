@@ -1,5 +1,6 @@
 package dev.lira.downloads
 
+import dev.lira.auth.Account
 import dev.lira.data.db.CoverKey
 import dev.lira.data.db.DownloadDao
 import dev.lira.data.db.DownloadEntity
@@ -7,7 +8,6 @@ import dev.lira.data.db.DownloadState
 import dev.lira.data.db.QueuedDownload
 import dev.lira.data.db.SettingEntity
 import dev.lira.data.db.SettingsDao
-import dev.lira.sync.Account
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map

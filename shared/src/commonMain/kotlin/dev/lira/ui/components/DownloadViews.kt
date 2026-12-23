@@ -58,20 +58,19 @@ fun DownloadToggle(status: CollectionStatus?, onDownload: () -> Unit, onRemove: 
             }
         }
     }
-    if (confirmRemove) {
-        AlertDialog(
-            onDismissRequest = { confirmRemove = false },
-            title = { Text("Remove download?") },
-            text = { Text("Songs that are also in another downloaded album or playlist stay on the phone.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmRemove = false
-                    onRemove()
-                }) { Text("Remove") }
-            },
-            dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Cancel") } },
-        )
-    }
+    if (confirmRemove) ConfirmRemoveDownload(onRemove, onDismiss = { confirmRemove = false })
+}
+
+/** Asks before removing an album's, playlist's or the favourites' download. */
+@Composable
+fun ConfirmRemoveDownload(onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    ConfirmDialog(
+        title = "Remove download?",
+        text = "Songs that are also in another downloaded album or playlist stay on the phone.",
+        confirmLabel = "Remove",
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+    )
 }
 
 /** A song's download state, for the end of its row; nothing when it isn't downloaded. */

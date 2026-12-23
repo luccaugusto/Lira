@@ -25,7 +25,6 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import dev.lira.BuildConfig
 import dev.lira.android.MainActivity
-import dev.lira.auth.AuthState
 import dev.lira.auth.SessionManager
 import dev.lira.data.db.TrackEntity
 import dev.lira.data.jellyfin.Artwork
@@ -42,7 +41,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.koin.core.component.KoinComponent
@@ -128,22 +126,15 @@ class PlaybackService : MediaSessionService(), KoinComponent {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 progressTicker?.cancel()
                 queue.savePosition(player.currentPosition)
-                progressTicker = if (isPlaying) {
-                    scope.launch {
-                        while (true) {
-                            delay(PROGRESS_TICK)
-                            report(player)
-                            queue.savePosition(player.currentPosition)
-                        }
-                    }
-                } else {
-                    null
+                progressTicker = scope.tickWhile(isPlaying, PROGRESS_TICK) {
+                    report(player)
+                    queue.savePosition(player.currentPosition)
                 }
             }
         })
         scope.launch {
             // Started by a media button with the app closed: nothing has restored the account yet.
-            if (sessionManager.state.value == AuthState.Loading) sessionManager.restore()
+            sessionManager.ensureRestored()
         }
         scope.launch { queue.queue.collect { apply(player, it) } }
     }
@@ -182,12 +173,8 @@ class PlaybackService : MediaSessionService(), KoinComponent {
      */
     private suspend fun skipOfflineSongs(player: Player) {
         if (playability.checkOnline()) return
-        val queue = queue.queue.value
-        val flat = queue.flat
-        val after = flat.drop(queue.currentIndex + 1)
-        val before = if (queue.repeat == RepeatMode.All) flat.take(queue.currentIndex) else emptyList()
-        val next = (after + before).firstOrNull { playability.isDownloaded(it.item.id) } ?: return
-        this.queue.moveTo(next.uid)
+        val next = queue.queue.value.nextWhere { playability.isDownloaded(it.id) } ?: return
+        queue.moveTo(next.uid)
         player.prepare()
         player.play()
     }
@@ -265,9 +252,10 @@ class PlaybackService : MediaSessionService(), KoinComponent {
         // Resolved on the player's loading thread, so the database lookup doesn't block the main thread.
         return ResolvingDataSource.Factory(DefaultDataSource.Factory(this, cached)) { spec ->
             val local = spec.key?.let { trackId -> runBlocking { downloads.localFile(trackId) } }?.takeIf { it.exists() }
-            when {
-                local != null -> spec.buildUpon().setUri(Uri.fromFile(local)).setKey(null).build()
-                else -> streamUrls.authorization()?.let { spec.withAdditionalHeaders(mapOf("Authorization" to it)) } ?: spec
+            if (local != null) {
+                spec.buildUpon().setUri(Uri.fromFile(local)).setKey(null).build()
+            } else {
+                spec.withAdditionalHeaders(streamUrls.authHeaders())
             }
         }
     }
