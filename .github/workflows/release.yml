@@ -2,10 +2,19 @@ name: Release
 
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Exact version to release, e.g. 1.0.0 (empty: next patch of VERSION)"
+        required: false
 
 permissions:
   contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: true
 
 jobs:
   release:
@@ -16,6 +25,26 @@ jobs:
       LIRA_KEY_PASSWORD: ${{ secrets.LIRA_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Pick version
+        env:
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          if [ -n "$REQUESTED" ]; then
+            version="${REQUESTED#v}"
+          else
+            base="$(tr -d '[:space:]' < VERSION)"
+            last="$(git tag -l "v$base.*" | sed "s/^v$base\.//" | grep -E '^[0-9]+$' | sort -n | tail -1)"
+            version="$base.$(( ${last:--1} + 1 ))"
+          fi
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "::error::v$version already exists"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -36,13 +65,13 @@ jobs:
       - name: Build signed APK
         run: |
           ./gradlew :shared:testAndroidHostTest :app-android:assembleRelease \
-            -Plira.versionName="${GITHUB_REF_NAME#v}" \
+            -Plira.versionName="$VERSION" \
             -Plira.versionCode="${{ github.run_number }}"
 
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          apk="lira-${GITHUB_REF_NAME#v}.apk"
+          apk="lira-$VERSION.apk"
           cp app-android/build/outputs/apk/release/app-android-release.apk "$apk"
-          gh release create "$GITHUB_REF_NAME" "$apk" --generate-notes
+          gh release create "v$VERSION" "$apk" --target "$GITHUB_SHA" --generate-notes

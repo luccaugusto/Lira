@@ -17,7 +17,7 @@ The Makefile points Gradle at the JDK and SDK from the setup script, whatever `J
 
 ## Release signing
 
-Pushing a `v*` tag builds a signed APK and publishes it as a GitHub Release. The workflow needs these repository secrets:
+Every push to `main` builds a signed APK and publishes it as a GitHub Release. The version is the next patch of the `major.minor` in `VERSION` (`0.1` → `v0.1.0`, `v0.1.1`, …); edit that file to move to a new line. To release an exact version, run the Release workflow by hand with a `version` input (`gh workflow run release.yml -f version=1.0.0`). A newer push cancels a release still in progress. The workflow needs these repository secrets:
 
 | Secret | Value |
 |---|---|
