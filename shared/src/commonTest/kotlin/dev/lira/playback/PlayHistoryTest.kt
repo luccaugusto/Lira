@@ -11,7 +11,7 @@ import kotlin.test.assertEquals
 class PlayHistoryTest {
     private val account = Account("server", "user")
     private val dao = FakePlayHistoryDao()
-    private val server = FakeServer()
+    private val server = FakePlayHistoryServer()
     private val history = PlayHistory(dao, server)
 
     @Test
@@ -64,7 +64,7 @@ class PlayHistoryTest {
     }
 }
 
-private class FakeServer : PlayHistoryServer {
+internal class FakePlayHistoryServer : PlayHistoryServer {
     val marked = mutableListOf<Pair<String, Long>>()
     var failOn: String? = null
 
@@ -74,7 +74,7 @@ private class FakeServer : PlayHistoryServer {
     }
 }
 
-private class FakePlayHistoryDao : PlayHistoryDao {
+internal class FakePlayHistoryDao : PlayHistoryDao {
     val rows = mutableListOf<PendingPlayEntity>()
     private var nextId = 1L
 

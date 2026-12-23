@@ -5,8 +5,6 @@ import dev.lira.auth.SessionManager
 import dev.lira.connectivity.Connectivity
 import dev.lira.data.db.PendingPlayEntity
 import dev.lira.data.db.PlayHistoryDao
-import dev.lira.data.jellyfin.JellyfinClient
-import dev.lira.data.jellyfin.onNetwork
 import dev.lira.sync.SyncRunner
 import dev.lira.util.ignoringFailures
 import kotlinx.coroutines.CoroutineScope
@@ -17,39 +15,11 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeoutOrNull
-import org.jellyfin.sdk.api.client.exception.InvalidStatusException
-import org.jellyfin.sdk.api.client.extensions.userDataApi
-import java.io.IOException
-import java.time.Instant
-import java.time.LocalDateTime
-import java.time.ZoneOffset
-import java.util.UUID
-import kotlin.time.Duration.Companion.seconds
 
 /** Where finished plays are sent to count as played. */
 interface PlayHistoryServer {
     /** Counts one play of [trackId] at [playedAt] (epoch ms). Throws when the play should be sent again later. */
     suspend fun markPlayed(trackId: String, playedAt: Long)
-}
-
-class JellyfinPlayHistoryServer(private val client: JellyfinClient) : PlayHistoryServer {
-    override suspend fun markPlayed(trackId: String, playedAt: Long) {
-        // Jellyfin stores play dates in UTC; given a date, it also adds one to the play count.
-        val date = LocalDateTime.ofInstant(Instant.ofEpochMilli(playedAt), ZoneOffset.UTC)
-        try {
-            withTimeoutOrNull(SEND_TIMEOUT) {
-                onNetwork { client.api.userDataApi.markPlayedItem(itemId = UUID.fromString(trackId), datePlayed = date) }
-            } ?: throw IOException("The server didn't answer.")
-        } catch (e: InvalidStatusException) {
-            // The song was deleted from the server: nothing left to count.
-            if (e.status != 404) throw e
-        }
-    }
-
-    private companion object {
-        val SEND_TIMEOUT = 15.seconds
-    }
 }
 
 /**
