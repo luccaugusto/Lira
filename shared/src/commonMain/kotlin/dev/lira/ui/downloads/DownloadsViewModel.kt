@@ -6,6 +6,7 @@ import dev.lira.auth.SessionManager
 import dev.lira.auth.account
 import dev.lira.data.db.DownloadCollectionRow
 import dev.lira.data.db.DownloadSummary
+import dev.lira.data.db.FailedDownload
 import dev.lira.downloads.ActiveDownload
 import dev.lira.downloads.DownloadQuality
 import dev.lira.downloads.Downloads
@@ -20,6 +21,7 @@ class DownloadsViewModel(sessionManager: SessionManager, private val downloads: 
     private val account = checkNotNull(sessionManager.session).account
 
     val summary: StateFlow<DownloadSummary?> = downloads.summary(account).stateIn(this, null)
+    val failed: StateFlow<List<FailedDownload>> = downloads.failed(account).stateIn(this, emptyList())
     val collections: StateFlow<List<DownloadCollectionRow>> = downloads.collections(account).stateIn(this, emptyList())
     val active: StateFlow<List<ActiveDownload>> = downloads.active.map { it.values.sortedBy(ActiveDownload::name) }.stateIn(this, emptyList())
     val quality: StateFlow<DownloadQuality?> = downloads.quality.stateIn(this, null)

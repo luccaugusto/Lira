@@ -71,6 +71,9 @@ data class QueuedDownload(val trackId: String, val name: String, val attempts: I
 
 data class CollectionProgress(val total: Int, val done: Int)
 
+/** [name] and [artistNames] are null for a song no longer in the library. */
+data class FailedDownload(val trackId: String, val name: String?, val artistNames: String?, val failure: String?)
+
 data class DownloadSummary(val queued: Int, val downloading: Int, val done: Int, val failed: Int, val doneBytes: Long)
 
 data class DownloadCollectionRow(
@@ -181,6 +184,16 @@ interface DownloadDao {
         """,
     )
     fun summary(serverId: String, userId: String): Flow<DownloadSummary>
+
+    @Query(
+        """
+        SELECT d.trackId, t.name, t.artistNames, d.failure FROM downloads d
+        LEFT JOIN tracks t ON t.serverId = d.serverId AND t.userId = d.userId AND t.id = d.trackId
+        WHERE d.serverId = :serverId AND d.userId = :userId AND d.state = 'Failed'
+        ORDER BY t.name
+        """,
+    )
+    fun failed(serverId: String, userId: String): Flow<List<FailedDownload>>
 
     @Query(
         """

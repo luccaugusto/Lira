@@ -14,6 +14,8 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -39,6 +41,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.lira.data.db.CollectionKind
 import dev.lira.data.db.DownloadCollectionRow
 import dev.lira.data.db.DownloadSummary
+import dev.lira.data.db.FailedDownload
 import dev.lira.downloads.ActiveDownload
 import dev.lira.downloads.DownloadQuality
 import dev.lira.ui.components.BackScaffold
@@ -61,6 +64,8 @@ fun DownloadsScreen(
 ) {
     val summary by viewModel.summary.collectAsStateWithLifecycle()
     val collections by viewModel.collections.collectAsStateWithLifecycle()
+    val failed by viewModel.failed.collectAsStateWithLifecycle()
+    var showFailed by remember { mutableStateOf(false) }
     val active by viewModel.active.collectAsStateWithLifecycle()
     val quality by viewModel.quality.collectAsStateWithLifecycle()
     val wifiOnly by viewModel.wifiOnly.collectAsStateWithLifecycle()
@@ -77,7 +82,9 @@ fun DownloadsScreen(
 
     BackScaffold("Downloads", onBack) { padding ->
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = 24.dp)) {
-            status(summary, freeBytes, backgroundRestricted, viewModel)
+            status(summary, freeBytes)
+            failed(failed, showFailed, onToggle = { showFailed = !showFailed }, onRetry = viewModel::retryFailed)
+            if (backgroundRestricted && (summary?.let { it.queued + it.downloading + it.done } ?: 0) > 0) backgroundRestriction(viewModel)
             if (active.isNotEmpty()) activeDownloads(active)
             downloaded(collections, onAlbum, onPlaylist, onRemove = viewModel::remove)
             settings(quality, wifiOnly, viewModel)
@@ -100,12 +107,7 @@ fun DownloadsScreen(
     }
 }
 
-private fun LazyListScope.status(
-    summary: DownloadSummary?,
-    freeBytes: Long?,
-    backgroundRestricted: Boolean,
-    viewModel: DownloadsViewModel,
-) {
+private fun LazyListScope.status(summary: DownloadSummary?, freeBytes: Long?) {
     item {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             summary?.let { s ->
@@ -122,25 +124,43 @@ private fun LazyListScope.status(
             }
         }
     }
-    summary?.failed?.takeIf { it > 0 }?.let { failed ->
-        item {
+}
+
+/** The failed songs' count, opening onto each song and why it failed. */
+private fun LazyListScope.failed(failed: List<FailedDownload>, expanded: Boolean, onToggle: () -> Unit, onRetry: () -> Unit) {
+    if (failed.isEmpty()) return
+    item {
+        ListItem(
+            onClick = onToggle,
+            leadingContent = {
+                Icon(
+                    if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                    contentDescription = if (expanded) "Hide failed songs" else "Show failed songs",
+                )
+            },
+            supportingContent = { Text("They are tried again on their own; retry now to try those that gave up too.") },
+            trailingContent = { TextButton(onClick = onRetry) { Text("Retry") } },
+        ) { Text("${songCount(failed.size)} failed", color = MaterialTheme.colorScheme.error) }
+    }
+    if (expanded) {
+        items(failed, key = { "failed-${it.trackId}" }) { song ->
             ListItem(
-                supportingContent = { Text("They are tried again on their own; retry now to try those that gave up too.") },
-                trailingContent = { TextButton(onClick = viewModel::retryFailed) { Text("Retry") } },
-            ) { Text("${songCount(failed)} failed", color = MaterialTheme.colorScheme.error) }
+                supportingContent = { Text(listOfNotNull(song.artistNames, song.failure ?: "Unknown error").joinToString(" · ")) },
+            ) { Text(song.name ?: "No longer in the library", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
     }
-    if (backgroundRestricted && (summary?.let { it.queued + it.downloading + it.done } ?: 0) > 0) {
-        item {
-            ListItem(
-                supportingContent = {
-                    Text("Your phone may stop downloads while Lira is in the background. On Xiaomi phones, also turn on Autostart.")
-                },
-            ) { Text("Battery restrictions are on") }
-            Column(Modifier.padding(horizontal = 8.dp)) {
-                TextButton(onClick = viewModel::allowBackground) { Text("Allow in the background") }
-                TextButton(onClick = { viewModel.openAutostartSettings() }) { Text("Autostart settings") }
-            }
+}
+
+private fun LazyListScope.backgroundRestriction(viewModel: DownloadsViewModel) {
+    item {
+        ListItem(
+            supportingContent = {
+                Text("Your phone may stop downloads while Lira is in the background. On Xiaomi phones, also turn on Autostart.")
+            },
+        ) { Text("Battery restrictions are on") }
+        Column(Modifier.padding(horizontal = 8.dp)) {
+            TextButton(onClick = viewModel::allowBackground) { Text("Allow in the background") }
+            TextButton(onClick = { viewModel.openAutostartSettings() }) { Text("Autostart settings") }
         }
     }
 }

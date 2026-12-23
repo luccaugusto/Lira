@@ -10,6 +10,7 @@ import dev.lira.data.db.DownloadCollectionRow
 import dev.lira.data.db.DownloadDao
 import dev.lira.data.db.DownloadState
 import dev.lira.data.db.DownloadSummary
+import dev.lira.data.db.FailedDownload
 import dev.lira.sync.SyncRunner
 import dev.lira.util.ignoringFailures
 import kotlinx.coroutines.CoroutineScope
@@ -117,6 +118,8 @@ class Downloads(
     }
 
     fun summary(account: Account): Flow<DownloadSummary> = dao.summary(account.serverId, account.userId)
+
+    fun failed(account: Account): Flow<List<FailedDownload>> = dao.failed(account.serverId, account.userId)
 
     fun collections(account: Account): Flow<List<DownloadCollectionRow>> = dao.collections(account.serverId, account.userId)
 
