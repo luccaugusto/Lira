@@ -181,3 +181,19 @@ Each milestone ends with an APK you can install.
    - Gapless playback and ReplayGain.
    - Offering app updates from inside the app.
    - Android Auto (optional).
+
+## Code-quality follow-ups
+
+Left over from the clean-up after milestone 6. Each step is its own commit, ends with `make all` and `make repetitions` passing, and changes nothing the user sees unless it says so. Steps 1 and 3 go in that order; the rest can be done in any order.
+
+1. **One account flow.** `SessionManager` gets `val account: StateFlow<Account?>`, the signed-in account with repeats removed. It replaces the `sessionManager.state` → account mapping in `Downloads`, `QueueManager` (and its hand-made `this@QueueManager.account` check), `PlayHistoryUploader`, `AppViewModel` and `Connectivity`.
+   - Behaviour change: changing the server address re-emits `SignedIn` today, which re-runs the download start-up check and restarts the queue's save collector. With this flow it does neither. That is the intent: the files and queue don't depend on the address, and the sync that follows the change still reconciles downloads.
+   - Phone check: change the server address while a download runs (it keeps going, the queue keeps saving); sign out and in again.
+2. **Server move in `SessionManager`.** `AccountViewModel.moveTo` (look up the address, compare the server id, save, re-check, sync) moves to `suspend fun SessionManager.moveServer(input: String): ServerMove`, with `ServerMove` = `Moved | InvalidAddress | NotFound | DifferentServer`. `changeServerUrl` becomes private. The view model only maps the result to its messages and no longer needs `JellyfinConnector`.
+3. **`PlayReporter` behind an interface.** `interface PlayReportServer { suspend fun send(report: PlayReport) }` (throws when not sent, like `PlayHistoryServer`). One `JellyfinPlayServer` in `data/jellyfin` implements both server interfaces, so the SDK calls, the ticks conversion and the 15 s timeout live in one place, and `playback/` no longer imports the SDK.
+   - `PlayReporter` takes the server, `PlayHistory`, `account: StateFlow<Account?>` (step 1), `online: StateFlow<Boolean>` and a `CoroutineScope`, so it can be tested without `SessionManager` or `Connectivity`.
+   - New `PlayReporterTest`: online and sent; offline, a finished song is saved for later and progress is dropped; a failed send saves a finished song; the account changed before delivery, so the report is saved for the old account, not sent.
+4. **Rows without injection.** `TrackRow` takes `playable: Boolean` and `downloadState: DownloadState?` instead of looking up `Playability` and `Downloads` itself. A `TrackStatus` (offline-playable ids and download states, with `playable(id)` and `state(id)`) comes from one shared `StateFlow` that the Search, Library, Album and Playlist view models pass through; each screen collects it once. `OfflineBar` and `BackgroundAccessPrompt` get a `MainViewModel` for `MainScreen`. `Cover` keeps injecting `Artwork`, which only builds URLs. Lowest value of the list: it makes the components previewable but fixes nothing.
+   - Phone check: offline greying and download marks in every list.
+5. **Unread download columns.** Of the write-only columns, keep `DownloadEntity.quality` (re-downloading after a quality change needs it) and `TrackEntity.dateCreated` (dropping it needs a migration for no gain). Give `DownloadEntity.failure` its reader instead: the Downloads screen's "N failed" row opens the failed songs with their reasons, which milestone 5 meant to show. User-visible.
+6. **Repetition check in CI.** Add `python3 scripts/find-repetitions.py` as a step in `.github/workflows/ci.yml`; it passes today.
