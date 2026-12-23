@@ -184,13 +184,14 @@ fun TrackRow(
             }
         },
         trailingContent = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TrackDownloadIndicator(track.id)
                 if (track.isFavorite) {
                     Icon(
                         Icons.Default.Favorite,
                         contentDescription = "Favourite",
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp).padding(end = 4.dp),
+                        modifier = Modifier.size(16.dp),
                     )
                 }
                 track.durationMs?.let { Text(formatDuration(it), style = MaterialTheme.typography.bodySmall) }

@@ -10,12 +10,14 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.ListenableFuture
@@ -27,6 +29,7 @@ import dev.lira.auth.SessionManager
 import dev.lira.data.db.TrackEntity
 import dev.lira.data.jellyfin.Artwork
 import dev.lira.data.jellyfin.StreamUrls
+import dev.lira.downloads.Downloads
 import dev.lira.playback.PlayQueue
 import dev.lira.playback.PlayReporter
 import dev.lira.playback.QueueEntry
@@ -39,6 +42,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import kotlin.time.Duration.Companion.seconds
@@ -57,6 +61,7 @@ class PlaybackService : MediaSessionService(), KoinComponent {
     private val sessionManager: SessionManager by inject()
     private val queue: QueueManager by inject()
     private val artwork: Artwork by inject()
+    private val downloads: Downloads by inject()
 
     // Immediate, so a queue change is on the player before any command sent after it.
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -66,7 +71,10 @@ class PlaybackService : MediaSessionService(), KoinComponent {
     override fun onCreate() {
         super.onCreate()
         val player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory()))
+            .setMediaSourceFactory(
+                // Converted downloads are ADTS AAC, which is only seekable as constant bitrate.
+                DefaultMediaSourceFactory(dataSourceFactory(), DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)),
+            )
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
                 /* handleAudioFocus = */ true,
@@ -210,18 +218,26 @@ class PlaybackService : MediaSessionService(), KoinComponent {
             .build()
     }
 
-    /** Streams with the access token in a header, through the on-disk streaming cache. */
+    /**
+     * Plays a song's downloaded file when there is one; otherwise streams it with the access token in a header,
+     * through the on-disk streaming cache. Checked as each song opens, so a song downloaded mid-queue plays offline.
+     */
     private fun dataSourceFactory(): DataSource.Factory {
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent("Lira/${BuildConfig.VERSION_NAME}")
             .setAllowCrossProtocolRedirects(true)
-        val authorized = ResolvingDataSource.Factory(http) { spec ->
-            streamUrls.authorization()?.let { spec.withAdditionalHeaders(mapOf("Authorization" to it)) } ?: spec
-        }
-        return CacheDataSource.Factory()
+        val cached = CacheDataSource.Factory()
             .setCache(cache)
-            .setUpstreamDataSourceFactory(authorized)
+            .setUpstreamDataSourceFactory(http)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        // Resolved on the player's loading thread, so the database lookup doesn't block the main thread.
+        return ResolvingDataSource.Factory(DefaultDataSource.Factory(this, cached)) { spec ->
+            val local = spec.key?.let { trackId -> runBlocking { downloads.localFile(trackId) } }?.takeIf { it.exists() }
+            when {
+                local != null -> spec.buildUpon().setUri(Uri.fromFile(local)).setKey(null).build()
+                else -> streamUrls.authorization()?.let { spec.withAdditionalHeaders(mapOf("Authorization" to it)) } ?: spec
+            }
+        }
     }
 
     private inner class SessionCallback : MediaSession.Callback {

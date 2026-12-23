@@ -8,9 +8,16 @@ import androidx.media3.datasource.cache.SimpleCache
 import androidx.room.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import dev.lira.BuildConfig
+import dev.lira.android.downloads.AndroidBackgroundAccess
+import dev.lira.android.downloads.WorkManagerDownloadScheduler
 import dev.lira.android.playback.MediaPlaybackController
 import dev.lira.auth.SessionStore
 import dev.lira.data.db.AppDatabase
+import dev.lira.downloads.BackgroundAccess
+import dev.lira.downloads.DownloadScheduler
+import dev.lira.downloads.DownloadStorage
+import dev.lira.downloads.DownloadTransport
+import dev.lira.downloads.HttpDownloadTransport
 import dev.lira.playback.PlaybackController
 import kotlinx.coroutines.Dispatchers
 import org.jellyfin.sdk.createJellyfin
@@ -52,6 +59,15 @@ val androidModule = module {
     }
 
     single<PlaybackController> { MediaPlaybackController(androidContext(), get()) }
+
+    /** The app's own folder on shared storage needs no permission; internal storage when it isn't mounted. */
+    single {
+        val context = androidContext()
+        DownloadStorage(File(context.getExternalFilesDir(null) ?: context.filesDir, "downloads"))
+    }
+    single<DownloadTransport> { HttpDownloadTransport("Lira/${BuildConfig.VERSION_NAME}") }
+    single<DownloadScheduler> { WorkManagerDownloadScheduler(androidContext()) }
+    single<BackgroundAccess> { AndroidBackgroundAccess(androidContext()) }
 }
 
 private const val STREAM_CACHE_BYTES = 500L * 1024 * 1024

@@ -1,5 +1,6 @@
 package dev.lira.data.jellyfin
 
+import dev.lira.downloads.DownloadQuality
 import org.jellyfin.sdk.api.client.extensions.audioApi
 import java.util.UUID
 
@@ -10,6 +11,20 @@ class StreamUrls(private val client: JellyfinClient) {
     fun original(trackId: String): String? {
         if (client.api.baseUrl == null) return null
         return client.api.audioApi.getAudioStreamUrl(itemId = UUID.fromString(trackId), static = true)
+    }
+
+    /** The song in [quality]: the original file, or a copy the server converts as it sends it. Null while signed out. */
+    fun download(trackId: String, quality: DownloadQuality): String? {
+        if (client.api.baseUrl == null) return null
+        val container = quality.container ?: return original(trackId)
+        return client.api.audioApi.getAudioStreamByContainerUrl(
+            itemId = UUID.fromString(trackId),
+            container = container,
+            static = false,
+            audioCodec = quality.codec,
+            audioBitRate = quality.bitrateKbps?.times(1000),
+            maxAudioChannels = 2,
+        )
     }
 
     /** The value of the Authorization header that stream requests need. */

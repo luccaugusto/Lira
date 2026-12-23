@@ -26,7 +26,7 @@ import org.koin.compose.viewmodel.koinViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AccountScreen(onBack: () -> Unit, viewModel: AccountViewModel = koinViewModel()) {
+fun AccountScreen(onBack: () -> Unit, onDownloads: () -> Unit, viewModel: AccountViewModel = koinViewModel()) {
     val session = viewModel.session
     val reachability by viewModel.reachabilityState.collectAsStateWithLifecycle()
     val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
@@ -71,6 +71,8 @@ fun AccountScreen(onBack: () -> Unit, viewModel: AccountViewModel = koinViewMode
                 SyncStatus.Idle -> Unit
             }
             TextButton(onClick = viewModel::syncNow, enabled = syncStatus !is SyncStatus.Running) { Text("Sync now") }
+
+            OutlinedButton(onClick = onDownloads) { Text("Downloads and storage") }
 
             OutlinedButton(onClick = viewModel::signOut) { Text("Sign out") }
         }

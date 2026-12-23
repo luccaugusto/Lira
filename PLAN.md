@@ -149,10 +149,21 @@ Each milestone ends with an APK you can install.
    - [x] Database v3 (auto-migrated from v2): the queue (song ids as JSON) and the position are saved per account, restored on start, and deleted on sign-out. Songs deleted from the server are dropped on restore. A headset or Bluetooth play button with the app closed resumes the saved queue.
    - [x] Queue screen (from the full player): drag to reorder within each part, swipe to remove, tap to play. "Add to queue" in every song's menu. Shuffle and repeat buttons on the full player; a Play button on album and playlist pages (random first song with shuffle on).
    - [ ] Test on the Poco X8 Pro: reorder and remove while playing, shuffle on/off mid-album, repeat one/all, kill the app and reopen (queue and position come back), Bluetooth play after the app was swiped away.
-5. **Downloads:**
+5. **Downloads:** _code done on 2026-12-22, not yet tested on the phone._
    - The download engine and per-song state.
    - Downloading albums, playlists and Favourites; keeping playlists in sync.
    - Progress shown in the UI, a storage screen, the quality setting and the start-up file check.
+
+   Status:
+   - [x] Database v4 (auto-migrated from v3): downloaded collections, per-song download state (`Queued → Downloading → Done | Failed(reason)`), and app-wide settings. The songs to download are worked out from the library (album songs, current playlist items, favourite songs), so every sync updates downloaded playlists and Favourites; a song is deleted only when no downloaded collection includes it.
+   - [x] `DownloadEngine` (unit-tested): 3 songs at a time, `.part` files resumed with HTTP Range (starting over when the server can't resume), renamed only once the size matches, then cover art. Failed songs are retried with growing waits (WorkManager backoff) until 8 failed attempts in a row; an attempt that gets anywhere resets the count. A song gone from the server is not retried.
+   - [x] Runs in a WorkManager foreground worker (`dataSync`) with a progress notification, on any network or Wi-Fi only.
+   - [x] On every start: done songs whose file is missing or the wrong size are queued again, and files and covers that belong to nothing are deleted. Signing out deletes the account's files.
+   - [x] Playback uses the downloaded file when there is one, checked as each song opens; downloaded covers are used everywhere, offline too.
+   - [x] Download buttons with progress on album and playlist pages and in the Favourites tab; a download mark on every song row. Downloads screen (from Account): space used and free, waiting and failed songs with Retry, songs downloading now, downloaded collections, quality (original, Opus or AAC at 128/192/320 kbps; applies to songs downloaded from then on), Wi-Fi only, Remove all.
+   - [x] After the first download, the app asks to turn off battery optimisation and links to HyperOS's Autostart setting (also on the Downloads screen while restricted).
+   - [ ] Test on the Poco X8 Pro: download an album and a big playlist, airplane mode mid-download then back, kill the app mid-download, each converted quality plays and seeks (Opus in Ogg, AAC as ADTS), add/remove songs in a downloaded playlist on the server and sync, remove a collection that shares songs with another.
+   - Later: the notification permission is declared but never asked for, so on Android 13+ the download notification shows only if allowed in settings; re-downloading existing songs after a quality change.
 6. **Offline mode:**
    - The "Downloaded" filter and greying out unplayable songs.
    - Offline play history.

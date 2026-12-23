@@ -24,10 +24,12 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import dev.lira.ui.account.AccountScreen
+import dev.lira.ui.components.BackgroundAccessPrompt
 import dev.lira.ui.components.LibraryIcon
 import dev.lira.ui.detail.AlbumScreen
 import dev.lira.ui.detail.ArtistScreen
 import dev.lira.ui.detail.PlaylistScreen
+import dev.lira.ui.downloads.DownloadsScreen
 import dev.lira.ui.home.HomeScreen
 import dev.lira.ui.library.LibraryScreen
 import dev.lira.ui.player.MiniPlayer
@@ -46,6 +48,7 @@ import kotlin.reflect.KClass
 @Serializable private data class PlaylistRoute(val id: String)
 @Serializable private data object NowPlayingRoute
 @Serializable private data object QueueRoute
+@Serializable private data object DownloadsRoute
 
 private class TopLevel(val route: Any, val routeClass: KClass<*>, val label: String, val icon: ImageVector)
 
@@ -61,6 +64,8 @@ fun MainScreen() {
     val nav = rememberNavController()
     val backStackEntry by nav.currentBackStackEntryAsState()
     val destination = backStackEntry?.destination
+
+    BackgroundAccessPrompt()
 
     val fullScreen = destination?.hasRoute(NowPlayingRoute::class) == true || destination?.hasRoute(QueueRoute::class) == true
 
@@ -102,7 +107,8 @@ fun MainScreen() {
             composable<HomeRoute> { HomeScreen(onAlbum, onPlaylist, onAccount = { nav.navigate(AccountRoute) }) }
             composable<SearchRoute> { SearchScreen(onAlbum, onArtist) }
             composable<LibraryRoute> { LibraryScreen(onAlbum, onArtist, onPlaylist) }
-            composable<AccountRoute> { AccountScreen(onBack) }
+            composable<AccountRoute> { AccountScreen(onBack, onDownloads = { nav.navigate(DownloadsRoute) }) }
+            composable<DownloadsRoute> { DownloadsScreen(onBack, onAlbum, onPlaylist) }
             composable<AlbumRoute> { AlbumScreen(it.toRoute<AlbumRoute>().id, onBack, onArtist) }
             composable<ArtistRoute> { ArtistScreen(it.toRoute<ArtistRoute>().id, onBack, onAlbum) }
             composable<PlaylistRoute> { PlaylistScreen(it.toRoute<PlaylistRoute>().id, onBack) }

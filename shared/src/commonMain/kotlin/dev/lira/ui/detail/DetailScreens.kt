@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -43,6 +44,8 @@ import androidx.paging.compose.itemKey
 import dev.lira.ui.components.AlbumCard
 import dev.lira.ui.components.BackButton
 import dev.lira.ui.components.Cover
+import dev.lira.ui.components.DownloadToggle
+import dev.lira.downloads.CollectionStatus
 import dev.lira.ui.components.MusicNote
 import dev.lira.ui.components.PlaylistIcon
 import dev.lira.ui.components.SectionTitle
@@ -90,6 +93,14 @@ private fun PlayButton(onClick: () -> Unit) {
 }
 
 @Composable
+private fun Actions(status: CollectionStatus?, onPlay: () -> Unit, onDownload: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PlayButton(onPlay)
+        DownloadToggle(status, onDownload = { onDownload(true) }, onRemove = { onDownload(false) })
+    }
+}
+
+@Composable
 private fun Details(text: String) {
     Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
@@ -100,6 +111,7 @@ fun AlbumScreen(id: String, onBack: () -> Unit, onArtist: (String) -> Unit) {
     val album by viewModel.album.collectAsStateWithLifecycle()
     val artists by viewModel.artists.collectAsStateWithLifecycle()
     val tracks by viewModel.tracks.collectAsStateWithLifecycle()
+    val download by viewModel.download.collectAsStateWithLifecycle()
 
     DetailScaffold(onBack) { padding ->
         val current = album ?: return@DetailScaffold
@@ -119,7 +131,7 @@ fun AlbumScreen(id: String, onBack: () -> Unit, onArtist: (String) -> Unit) {
                         listOfNotNull(current.year?.toString(), songCount(tracks.size), formatLength(length).takeIf { length > 0 })
                             .joinToString(" · "),
                     )
-                    if (tracks.isNotEmpty()) PlayButton { viewModel.play(null) }
+                    if (tracks.isNotEmpty()) Actions(download, { viewModel.play(null) }, viewModel::download)
                 }
             }
             itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
@@ -171,6 +183,7 @@ fun PlaylistScreen(id: String, onBack: () -> Unit) {
     val viewModel = koinViewModel<PlaylistViewModel>(key = "playlist-$id") { parametersOf(id) }
     val playlist by viewModel.playlist.collectAsStateWithLifecycle()
     val tracks = viewModel.tracks.collectAsLazyPagingItems()
+    val download by viewModel.download.collectAsStateWithLifecycle()
 
     DetailScaffold(onBack) { padding ->
         val current = playlist ?: return@DetailScaffold
@@ -181,7 +194,7 @@ fun PlaylistScreen(id: String, onBack: () -> Unit) {
                         listOfNotNull(songCount(current.trackCount), current.durationMs?.takeIf { it > 0 }?.let(::formatLength))
                             .joinToString(" · "),
                     )
-                    if (current.trackCount > 0) PlayButton { viewModel.play(null) }
+                    if (current.trackCount > 0) Actions(download, { viewModel.play(null) }, viewModel::download)
                 }
             }
             items(count = tracks.itemCount, key = tracks.itemKey { it.position }) { index ->

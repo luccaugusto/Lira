@@ -19,6 +19,9 @@ interface AccountDao {
         upsertUser(user)
     }
 
+    @Query("SELECT * FROM users")
+    suspend fun users(): List<UserEntity>
+
     @Query("DELETE FROM users WHERE serverId = :serverId AND id = :userId")
     suspend fun deleteUser(serverId: String, userId: String)
 

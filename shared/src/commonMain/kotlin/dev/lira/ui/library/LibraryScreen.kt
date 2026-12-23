@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
@@ -28,9 +29,12 @@ import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import dev.lira.data.db.AlbumEntity
+import dev.lira.downloads.CollectionStatus
 import dev.lira.sync.SyncStatus
 import dev.lira.ui.components.AlbumCard
 import dev.lira.ui.components.ArtistRow
+import dev.lira.ui.components.DownloadToggle
+import dev.lira.ui.components.songCount
 import dev.lira.ui.components.EmptyMessage
 import dev.lira.ui.components.PlaylistListRow
 import dev.lira.ui.components.TrackRow
@@ -46,6 +50,7 @@ fun LibraryScreen(
 ) {
     val tab by viewModel.tab.collectAsStateWithLifecycle()
     val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
+    val favouritesDownload by viewModel.favouritesDownload.collectAsStateWithLifecycle()
 
     Scaffold(topBar = { TopAppBar(title = { Text("Library") }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
@@ -74,6 +79,7 @@ fun LibraryScreen(
                         viewModel.favouriteSongs.collectAsLazyPagingItems(),
                         { it.id },
                         "Songs you mark as favourite in Jellyfin show up here.",
+                        header = { FavouritesDownload(favouritesDownload, viewModel::downloadFavourites) },
                     ) { index, track ->
                         TrackRow(track, onClick = { viewModel.playSongs(index, favoritesOnly = true) }, onAddToQueue = { viewModel.addToQueue(track) })
                     }
@@ -88,6 +94,7 @@ private fun <T : Any> PagedList(
     items: LazyPagingItems<T>,
     key: (T) -> String,
     emptyText: String,
+    header: (@Composable () -> Unit)? = null,
     row: @Composable (index: Int, item: T) -> Unit,
 ) {
     if (items.isLoaded && items.itemCount == 0) {
@@ -95,11 +102,20 @@ private fun <T : Any> PagedList(
         return
     }
     LazyColumn(Modifier.fillMaxSize(), state = rememberLazyListState(), contentPadding = PaddingValues(bottom = 16.dp)) {
+        if (header != null) item(key = "header") { header() }
         items(count = items.itemCount, key = items.itemKey(key)) { index ->
             val item = items[index]
             if (item != null) row(index, item) else Spacer(Modifier.height(72.dp))
         }
     }
+}
+
+@Composable
+private fun FavouritesDownload(status: CollectionStatus?, onDownload: (Boolean) -> Unit) {
+    ListItem(
+        supportingContent = status?.takeIf { it.downloaded }?.let { { Text("${it.done} of ${songCount(it.total)} downloaded") } },
+        trailingContent = { DownloadToggle(status, onDownload = { onDownload(true) }, onRemove = { onDownload(false) }) },
+    ) { Text(if (status?.downloaded == true) "Favourites are downloaded" else "Download your favourites") }
 }
 
 @Composable

@@ -8,6 +8,12 @@ import dev.lira.data.jellyfin.JellyfinConnector
 import dev.lira.data.jellyfin.JellyfinLibrarySource
 import dev.lira.data.jellyfin.ServerReachability
 import dev.lira.data.jellyfin.StreamUrls
+import dev.lira.downloads.DownloadEngine
+import dev.lira.downloads.DownloadSettings
+import dev.lira.downloads.DownloadSource
+import dev.lira.downloads.Downloads
+import dev.lira.downloads.JellyfinDownloadSource
+import dev.lira.downloads.LocalCovers
 import dev.lira.playback.PlayReporter
 import dev.lira.playback.QueueManager
 import dev.lira.sync.LibrarySource
@@ -19,6 +25,7 @@ import dev.lira.ui.account.AccountViewModel
 import dev.lira.ui.detail.AlbumViewModel
 import dev.lira.ui.detail.ArtistViewModel
 import dev.lira.ui.detail.PlaylistViewModel
+import dev.lira.ui.downloads.DownloadsViewModel
 import dev.lira.ui.home.HomeViewModel
 import dev.lira.ui.library.LibraryViewModel
 import dev.lira.ui.player.PlayerViewModel
@@ -31,11 +38,16 @@ import org.koin.core.module.dsl.viewModel
 import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.module
 
-/** Platform-independent bindings. The platform module must provide `Jellyfin`, `AppDatabase`, `SessionStore` and `PlaybackController`. */
+/**
+ * Platform-independent bindings. The platform module must provide `Jellyfin`, `AppDatabase`, `SessionStore`,
+ * `PlaybackController`, `DownloadStorage`, `DownloadTransport`, `DownloadScheduler` and `BackgroundAccess`.
+ */
 val sharedModule = module {
     single { get<AppDatabase>().accountDao() }
     single { get<AppDatabase>().libraryDao() }
     single { get<AppDatabase>().queueDao() }
+    single { get<AppDatabase>().downloadDao() }
+    single { get<AppDatabase>().settingsDao() }
     singleOf(::JellyfinClient)
     singleOf(::JellyfinConnector)
     singleOf(::ServerReachability)
@@ -48,6 +60,12 @@ val sharedModule = module {
     singleOf(::StreamUrls)
     singleOf(::PlayReporter)
     single { QueueManager(get(), get(), get()) }
+    singleOf(::DownloadSettings)
+    singleOf(::LocalCovers)
+    singleOf(::JellyfinDownloadSource) { bind<DownloadSource>() }
+    singleOf(::DownloadEngine)
+    // Eager: it checks the downloaded files on start and follows syncs and sign-outs.
+    single(createdAtStart = true) { Downloads(get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 
     viewModelOf(::AppViewModel)
     viewModelOf(::SignInViewModel)
@@ -57,7 +75,8 @@ val sharedModule = module {
     viewModelOf(::AccountViewModel)
     viewModelOf(::PlayerViewModel)
     viewModelOf(::QueueViewModel)
-    viewModel { (id: String) -> AlbumViewModel(id, get(), get(), get()) }
+    viewModelOf(::DownloadsViewModel)
+    viewModel { (id: String) -> AlbumViewModel(id, get(), get(), get(), get()) }
     viewModel { (id: String) -> ArtistViewModel(id, get(), get()) }
-    viewModel { (id: String) -> PlaylistViewModel(id, get(), get(), get()) }
+    viewModel { (id: String) -> PlaylistViewModel(id, get(), get(), get(), get()) }
 }

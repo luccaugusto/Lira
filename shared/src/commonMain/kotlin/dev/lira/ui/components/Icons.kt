@@ -45,6 +45,13 @@ val RepeatOneIcon: ImageVector = materialIcon(
 
 val DragHandleIcon: ImageVector = materialIcon("DragHandle", "M20 9H4v2h16V9zM4 15h16v-2H4v2z")
 
+val DownloadIcon: ImageVector = materialIcon("Download", "M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z")
+
+val DownloadedIcon: ImageVector = materialIcon(
+    "DownloadForOffline",
+    "M12 2C6.49 2 2 6.49 2 12s4.49 10 10 10 10-4.49 10-10S17.51 2 12 2zm-1 8V6h2v4h3l-4 4-4-4h3zm6 7H7v-2h10v2z",
+)
+
 private fun materialIcon(name: String, path: String) = ImageVector.Builder(
     name = name,
     defaultWidth = 24.dp,
