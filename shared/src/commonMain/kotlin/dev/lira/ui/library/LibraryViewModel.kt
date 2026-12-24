@@ -10,11 +10,14 @@ import dev.lira.data.db.TrackEntity
 import dev.lira.downloads.CollectionStatus
 import dev.lira.downloads.Downloads
 import dev.lira.library.LibraryRepository
+import dev.lira.library.PlaylistEditor
 import dev.lira.playback.Playability
 import dev.lira.playback.PlaybackController
 import dev.lira.playback.TrackStatus
 import dev.lira.sync.SyncRunner
 import dev.lira.sync.SyncStatus
+import dev.lira.ui.playlists.PlaylistEdit
+import dev.lira.ui.playlists.PlaylistEdits
 import dev.lira.ui.stateIn
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,8 +44,11 @@ class LibraryViewModel(
     private val playback: PlaybackController,
     private val downloads: Downloads,
     playability: Playability,
+    editor: PlaylistEditor,
 ) : ViewModel() {
     private val account = checkNotNull(sessionManager.session).account
+    private val playlistEdits = PlaylistEdits(this, editor, account)
+    val newPlaylist: StateFlow<PlaylistEdit> = playlistEdits.state
     val trackStatus: StateFlow<TrackStatus> = playability.trackStatus
 
     private val _tab = MutableStateFlow(LibraryTab.Albums)
@@ -83,6 +89,9 @@ class LibraryViewModel(
     }
 
     fun addToQueue(track: TrackEntity) = playback.addToQueue(listOf(track))
+
+    fun createPlaylist(name: String) = playlistEdits.create(name)
+    fun resetNewPlaylist() = playlistEdits.reset()
 
     fun downloadFavourites(on: Boolean) {
         viewModelScope.launch { downloads.setDownloaded(account, CollectionKind.Favourites, "", on) }

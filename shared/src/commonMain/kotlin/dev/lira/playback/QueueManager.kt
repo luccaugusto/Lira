@@ -68,7 +68,9 @@ class QueueManager(
         restored.first { it }
     }
 
-    fun start(tracks: List<TrackEntity>, startIndex: Int?, sourceName: String) = edit { it.start(tracks, startIndex, sourceName, random) }
+    fun start(tracks: List<TrackEntity>, startIndex: Int?, sourceName: String, shuffle: Boolean = false) = edit {
+        (if (shuffle) it.setShuffle(true, random) else it).start(tracks, startIndex, sourceName, random)
+    }
     fun add(tracks: List<TrackEntity>) = edit { it.add(tracks) }
     fun moveTo(uid: Long) = edit { it.moveTo(uid) }
     fun remove(uid: Long) = edit { it.remove(uid) }

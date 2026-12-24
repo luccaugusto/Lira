@@ -38,6 +38,9 @@ interface PlaybackController {
      */
     fun play(tracks: List<TrackEntity>, startIndex: Int?, sourceName: String)
 
+    /** Turns shuffle on and plays [tracks] from a random song, as [play] does. */
+    fun shuffle(tracks: List<TrackEntity>, sourceName: String)
+
     /** Adds the songs of [tracks] that can play right now to "Next in queue". */
     fun addToQueue(tracks: List<TrackEntity>)
 

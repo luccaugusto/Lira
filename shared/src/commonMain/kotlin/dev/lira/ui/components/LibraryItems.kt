@@ -170,6 +170,7 @@ fun TrackRow(
     number: Int? = null,
     showArtist: Boolean = true,
     onAddToQueue: (() -> Unit)? = null,
+    onAddToPlaylist: (() -> Unit)? = null,
 ) {
     ListItem(
         onClick = onClick,
@@ -203,7 +204,7 @@ fun TrackRow(
                     )
                 }
                 track.durationMs?.let { Text(formatDuration(it), style = MaterialTheme.typography.bodySmall) }
-                if (onAddToQueue != null) TrackMenu(onAddToQueue, enabled = playable)
+                if (onAddToQueue != null || onAddToPlaylist != null) TrackMenu(onAddToQueue, onAddToPlaylist, enabled = playable)
             }
         },
     ) { Text(track.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -212,18 +213,24 @@ fun TrackRow(
 private const val DisabledAlpha = 0.38f
 
 @Composable
-private fun TrackMenu(onAddToQueue: () -> Unit, enabled: Boolean) {
+private fun TrackMenu(onAddToQueue: (() -> Unit)?, onAddToPlaylist: (() -> Unit)?, enabled: Boolean) {
     var open by remember { mutableStateOf(false) }
+    @Composable
+    fun Item(label: String, action: (() -> Unit)?) {
+        if (action == null) return
+        DropdownMenuItem(
+            text = { Text(label) },
+            onClick = {
+                open = false
+                action()
+            },
+        )
+    }
     Box {
         IconButton(onClick = { open = true }, enabled = enabled) { Icon(Icons.Default.MoreVert, contentDescription = "More") }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(
-                text = { Text("Add to queue") },
-                onClick = {
-                    open = false
-                    onAddToQueue()
-                },
-            )
+            Item("Add to queue", onAddToQueue)
+            Item("Add to playlist", onAddToPlaylist)
         }
     }
 }

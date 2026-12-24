@@ -38,6 +38,7 @@ fun SearchScreen(
     onAlbum: (String) -> Unit,
     onArtist: (String) -> Unit,
     onBack: () -> Unit,
+    onAddToPlaylist: (String) -> Unit,
     viewModel: SearchViewModel = koinViewModel(),
 ) {
     val query by viewModel.query.collectAsStateWithLifecycle()
@@ -80,7 +81,7 @@ fun SearchScreen(
                     }
                     if (results.tracks.isNotEmpty()) {
                         item { SectionTitle("Songs") }
-                        items(results.tracks, key = { "track-${it.id}" }) { TrackRow(it, trackStatus.playable(it.id), trackStatus.state(it.id), onClick = { viewModel.play(it) }, onAddToQueue = { viewModel.addToQueue(it) }) }
+                        items(results.tracks, key = { "track-${it.id}" }) { TrackRow(it, trackStatus.playable(it.id), trackStatus.state(it.id), onClick = { viewModel.play(it) }, onAddToQueue = { viewModel.addToQueue(it) }, onAddToPlaylist = { onAddToPlaylist(it.id) }) }
                     }
                 }
             }

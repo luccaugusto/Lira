@@ -96,6 +96,17 @@ interface LibraryDao {
         insertPlaylistItems(items)
     }
 
+    @Query(
+        "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_items WHERE serverId = :serverId AND userId = :userId AND playlistId = :playlistId",
+    )
+    suspend fun nextPlaylistPosition(serverId: String, userId: String, playlistId: String): Int
+
+    @Transaction
+    suspend fun appendPlaylistItems(serverId: String, userId: String, playlistId: String, trackIds: List<String>) {
+        val start = nextPlaylistPosition(serverId, userId, playlistId)
+        insertPlaylistItems(trackIds.mapIndexed { i, trackId -> PlaylistItemEntity(serverId, userId, playlistId, start + i, trackId) })
+    }
+
     @Query("SELECT id FROM artists WHERE serverId = :serverId AND userId = :userId")
     suspend fun artistIds(serverId: String, userId: String): List<String>
 
@@ -283,6 +294,19 @@ interface LibraryDao {
         """,
     )
     fun artistAlbums(serverId: String, userId: String, artistId: String): Flow<List<AlbumEntity>>
+
+    /** The songs of [artistAlbums], album by album in the same order. */
+    @Query(
+        """
+        SELECT t.* FROM tracks t
+        JOIN albums a ON a.serverId = t.serverId AND a.userId = t.userId AND a.id = t.albumId
+        JOIN album_artists x ON x.serverId = a.serverId AND x.userId = a.userId AND x.albumId = a.id
+        WHERE t.serverId = :serverId AND t.userId = :userId AND x.artistId = :artistId
+        ORDER BY a.year IS NULL, a.year DESC, a.sortName, a.id,
+            t.discNumber IS NULL, t.discNumber, t.trackNumber IS NULL, t.trackNumber, t.name
+        """,
+    )
+    suspend fun artistTracks(serverId: String, userId: String, artistId: String): List<TrackEntity>
 
     @Query(
         """

@@ -74,6 +74,12 @@ class MediaPlaybackController(
         startPlaying()
     }
 
+    override fun shuffle(tracks: List<TrackEntity>, sourceName: String) {
+        val (playable, _) = playability.playableOnly(tracks, null) ?: return
+        queue.start(playable, null, sourceName, shuffle = true)
+        startPlaying()
+    }
+
     override fun addToQueue(tracks: List<TrackEntity>) {
         val playable = tracks.filter { playability.isPlayable(it.id) }
         if (playable.isNotEmpty()) queue.add(playable)

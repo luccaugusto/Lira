@@ -36,6 +36,7 @@ import dev.lira.ui.library.LibraryScreen
 import dev.lira.ui.player.MiniPlayer
 import dev.lira.ui.player.NowPlayingScreen
 import dev.lira.ui.player.QueueScreen
+import dev.lira.ui.playlists.AddToPlaylistScreen
 import dev.lira.ui.search.SearchScreen
 import kotlinx.serialization.Serializable
 import org.koin.compose.viewmodel.koinViewModel
@@ -51,6 +52,7 @@ import kotlin.reflect.KClass
 @Serializable private data object NowPlayingRoute
 @Serializable private data object QueueRoute
 @Serializable private data object DownloadsRoute
+@Serializable private data class AddToPlaylistRoute(val trackId: String)
 
 private class TopLevel(val route: Any, val routeClass: KClass<*>, val label: String, val icon: ImageVector)
 
@@ -109,6 +111,7 @@ fun MainScreen(viewModel: MainViewModel = koinViewModel()) {
         val onPlaylist: (String) -> Unit = { nav.navigate(PlaylistRoute(it)) }
         val onBack: () -> Unit = { nav.popBackStack() }
         val onSearch: () -> Unit = { nav.navigate(SearchRoute) { launchSingleTop = true } }
+        val onAddToPlaylist: (String) -> Unit = { nav.navigate(AddToPlaylistRoute(it)) }
 
         NavHost(
             navController = nav,
@@ -116,13 +119,13 @@ fun MainScreen(viewModel: MainViewModel = koinViewModel()) {
             modifier = Modifier.padding(padding).consumeWindowInsets(padding),
         ) {
             composable<HomeRoute> { HomeScreen(onAlbum, onPlaylist, onSearch, onAccount = { nav.navigate(AccountRoute) }) }
-            composable<SearchRoute> { SearchScreen(onAlbum, onArtist, onBack) }
-            composable<LibraryRoute> { LibraryScreen(onAlbum, onArtist, onPlaylist, onSearch) }
+            composable<SearchRoute> { SearchScreen(onAlbum, onArtist, onBack, onAddToPlaylist) }
+            composable<LibraryRoute> { LibraryScreen(onAlbum, onArtist, onPlaylist, onSearch, onAddToPlaylist) }
             composable<AccountRoute> { AccountScreen(onBack, onDownloads = { nav.navigate(DownloadsRoute) }) }
             composable<DownloadsRoute> { DownloadsScreen(onBack, onAlbum, onPlaylist) }
-            composable<AlbumRoute> { AlbumScreen(it.toRoute<AlbumRoute>().id, onBack, onArtist) }
+            composable<AlbumRoute> { AlbumScreen(it.toRoute<AlbumRoute>().id, onBack, onArtist, onAddToPlaylist) }
             composable<ArtistRoute> { ArtistScreen(it.toRoute<ArtistRoute>().id, onBack, onAlbum) }
-            composable<PlaylistRoute> { PlaylistScreen(it.toRoute<PlaylistRoute>().id, onBack) }
+            composable<PlaylistRoute> { PlaylistScreen(it.toRoute<PlaylistRoute>().id, onBack, onAddToPlaylist) }
             composable<NowPlayingRoute> {
                 NowPlayingScreen(
                     onClose = onBack,
@@ -131,6 +134,7 @@ fun MainScreen(viewModel: MainViewModel = koinViewModel()) {
                 )
             }
             composable<QueueRoute> { QueueScreen(onBack) }
+            composable<AddToPlaylistRoute> { AddToPlaylistScreen(it.toRoute<AddToPlaylistRoute>().trackId, onBack) }
         }
     }
 }

@@ -54,6 +54,7 @@ class LibraryRepository(private val dao: LibraryDao) {
 
     fun artist(account: Account, id: String) = dao.artist(account.serverId, account.userId, id)
     fun artistAlbums(account: Account, id: String) = dao.artistAlbums(account.serverId, account.userId, id)
+    suspend fun artistTracks(account: Account, id: String) = dao.artistTracks(account.serverId, account.userId, id)
 
     fun playlist(account: Account, id: String) = dao.playlist(account.serverId, account.userId, id)
     fun playlistTracks(account: Account, id: String): Flow<PagingData<PlaylistTrackRow>> =

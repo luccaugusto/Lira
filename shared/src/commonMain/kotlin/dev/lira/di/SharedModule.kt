@@ -8,6 +8,7 @@ import dev.lira.data.jellyfin.JellyfinClient
 import dev.lira.data.jellyfin.JellyfinConnector
 import dev.lira.data.jellyfin.JellyfinPlayServer
 import dev.lira.data.jellyfin.JellyfinLibrarySource
+import dev.lira.data.jellyfin.JellyfinPlaylistServer
 import dev.lira.data.jellyfin.ServerReachability
 import dev.lira.data.jellyfin.StreamUrls
 import dev.lira.downloads.DownloadEngine
@@ -17,6 +18,8 @@ import dev.lira.downloads.Downloads
 import dev.lira.downloads.JellyfinDownloadSource
 import dev.lira.downloads.LocalCovers
 import dev.lira.library.LibraryRepository
+import dev.lira.library.PlaylistEditor
+import dev.lira.library.PlaylistServer
 import dev.lira.playback.PlayHistory
 import dev.lira.playback.PlayHistoryServer
 import dev.lira.playback.PlayHistoryUploader
@@ -38,6 +41,7 @@ import dev.lira.ui.home.HomeViewModel
 import dev.lira.ui.library.LibraryViewModel
 import dev.lira.ui.player.PlayerViewModel
 import dev.lira.ui.player.QueueViewModel
+import dev.lira.ui.playlists.AddToPlaylistViewModel
 import dev.lira.ui.search.SearchViewModel
 import dev.lira.ui.signin.SignInViewModel
 import kotlinx.coroutines.CoroutineScope
@@ -69,6 +73,8 @@ val sharedModule = module {
     single { LibrarySync(get(), get()) }
     singleOf(::SyncRunner)
     singleOf(::LibraryRepository)
+    singleOf(::JellyfinPlaylistServer) { bind<PlaylistServer>() }
+    singleOf(::PlaylistEditor)
     singleOf(::Artwork)
     singleOf(::StreamUrls)
     singleOf(::JellyfinPlayServer) { bind<PlayHistoryServer>(); bind<PlayReportServer>() }
@@ -101,4 +107,5 @@ val sharedModule = module {
     viewModelOf(::AlbumViewModel)
     viewModelOf(::ArtistViewModel)
     viewModelOf(::PlaylistViewModel)
+    viewModelOf(::AddToPlaylistViewModel)
 }

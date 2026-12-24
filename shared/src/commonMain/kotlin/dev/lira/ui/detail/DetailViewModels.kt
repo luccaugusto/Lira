@@ -54,12 +54,30 @@ class AlbumViewModel(
 
     /** Plays the song at [index], or from the start when it is null. */
     fun play(index: Int?) = playback.play(tracks.value, index, album.value?.name ?: "Album")
+
+    fun shuffle() = playback.shuffle(tracks.value, album.value?.name ?: "Album")
 }
 
-class ArtistViewModel(id: String, sessionManager: SessionManager, library: LibraryRepository) : ViewModel() {
+class ArtistViewModel(
+    private val id: String,
+    sessionManager: SessionManager,
+    private val library: LibraryRepository,
+    private val playback: PlaybackController,
+) : ViewModel() {
     private val account = checkNotNull(sessionManager.session).account
     val artist: StateFlow<ArtistEntity?> = library.artist(account, id).stateIn(this, null)
     val albums: StateFlow<List<AlbumEntity>> = library.artistAlbums(account, id).stateIn(this, emptyList())
+
+    /** Plays every album of the artist, newest first. */
+    fun play() {
+        viewModelScope.launch { playback.play(library.artistTracks(account, id), null, sourceName()) }
+    }
+
+    fun shuffle() {
+        viewModelScope.launch { playback.shuffle(library.artistTracks(account, id), sourceName()) }
+    }
+
+    private fun sourceName() = artist.value?.name ?: "Artist"
 }
 
 class PlaylistViewModel(
@@ -76,5 +94,9 @@ class PlaylistViewModel(
     /** Plays the song at [index], or from the start when it is null. */
     fun play(index: Int?) {
         viewModelScope.launch { playback.play(library.playlistTrackList(account, id), index, playlist.value?.name ?: "Playlist") }
+    }
+
+    fun shuffle() {
+        viewModelScope.launch { playback.shuffle(library.playlistTrackList(account, id), playlist.value?.name ?: "Playlist") }
     }
 }

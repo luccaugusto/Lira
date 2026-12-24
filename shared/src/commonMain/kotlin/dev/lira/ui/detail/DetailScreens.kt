@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -47,6 +48,7 @@ import dev.lira.ui.components.DownloadToggle
 import dev.lira.ui.components.MusicNote
 import dev.lira.ui.components.PlaylistIcon
 import dev.lira.ui.components.SectionTitle
+import dev.lira.ui.components.ShuffleIcon
 import dev.lira.ui.components.TrackRow
 import dev.lira.ui.components.formatLength
 import dev.lira.ui.components.songCount
@@ -83,11 +85,18 @@ private fun PlayButton(onClick: () -> Unit) {
     }
 }
 
+/** Play and shuffle, plus a download toggle when [onDownload] is given. */
 @Composable
-private fun Actions(status: CollectionStatus?, onPlay: () -> Unit, onDownload: (Boolean) -> Unit) {
+private fun Actions(
+    onPlay: () -> Unit,
+    onShuffle: () -> Unit,
+    status: CollectionStatus? = null,
+    onDownload: ((Boolean) -> Unit)? = null,
+) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         PlayButton(onPlay)
-        DownloadToggle(status, onDownload = { onDownload(true) }, onRemove = { onDownload(false) })
+        FilledTonalIconButton(onClick = onShuffle) { Icon(ShuffleIcon, contentDescription = "Shuffle") }
+        if (onDownload != null) DownloadToggle(status, onDownload = { onDownload(true) }, onRemove = { onDownload(false) })
     }
 }
 
@@ -97,7 +106,7 @@ private fun Details(text: String) {
 }
 
 @Composable
-fun AlbumScreen(id: String, onBack: () -> Unit, onArtist: (String) -> Unit) {
+fun AlbumScreen(id: String, onBack: () -> Unit, onArtist: (String) -> Unit, onAddToPlaylist: (String) -> Unit) {
     val viewModel = koinViewModel<AlbumViewModel>(key = "album-$id") { parametersOf(id) }
     val album by viewModel.album.collectAsStateWithLifecycle()
     val artists by viewModel.artists.collectAsStateWithLifecycle()
@@ -123,7 +132,7 @@ fun AlbumScreen(id: String, onBack: () -> Unit, onArtist: (String) -> Unit) {
                         listOfNotNull(current.year?.toString(), songCount(tracks.size), formatLength(length).takeIf { length > 0 })
                             .joinToString(" · "),
                     )
-                    if (tracks.isNotEmpty()) Actions(download, { viewModel.play(null) }, viewModel::download)
+                    if (tracks.isNotEmpty()) Actions({ viewModel.play(null) }, viewModel::shuffle, download, viewModel::download)
                 }
             }
             itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
@@ -138,6 +147,7 @@ fun AlbumScreen(id: String, onBack: () -> Unit, onArtist: (String) -> Unit) {
                     number = track.trackNumber ?: (index + 1),
                     showArtist = track.artistNames != current.artistName,
                     onAddToQueue = { viewModel.addToQueue(track) },
+                    onAddToPlaylist = { onAddToPlaylist(track.id) },
                 )
             }
         }
@@ -165,6 +175,7 @@ fun ArtistScreen(id: String, onBack: () -> Unit, onAlbum: (String) -> Unit) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Header(current.id, current.imageTag, current.name, CircleShape, Icons.Default.Person) {
                     Details(if (albums.size == 1) "1 album" else "${albums.size} albums")
+                    if (albums.isNotEmpty()) Actions(viewModel::play, viewModel::shuffle)
                 }
             }
             items(albums, key = { it.id }) { AlbumCard(it, { onAlbum(it.id) }) }
@@ -173,7 +184,7 @@ fun ArtistScreen(id: String, onBack: () -> Unit, onAlbum: (String) -> Unit) {
 }
 
 @Composable
-fun PlaylistScreen(id: String, onBack: () -> Unit) {
+fun PlaylistScreen(id: String, onBack: () -> Unit, onAddToPlaylist: (String) -> Unit) {
     val viewModel = koinViewModel<PlaylistViewModel>(key = "playlist-$id") { parametersOf(id) }
     val playlist by viewModel.playlist.collectAsStateWithLifecycle()
     val trackStatus by viewModel.trackStatus.collectAsStateWithLifecycle()
@@ -189,13 +200,13 @@ fun PlaylistScreen(id: String, onBack: () -> Unit) {
                         listOfNotNull(songCount(current.trackCount), current.durationMs?.takeIf { it > 0 }?.let(::formatLength))
                             .joinToString(" · "),
                     )
-                    if (current.trackCount > 0) Actions(download, { viewModel.play(null) }, viewModel::download)
+                    if (current.trackCount > 0) Actions({ viewModel.play(null) }, viewModel::shuffle, download, viewModel::download)
                 }
             }
             items(count = tracks.itemCount, key = tracks.itemKey { it.position }) { index ->
                 val row = tracks[index]
                 if (row != null) {
-                    TrackRow(row.track, trackStatus.playable(row.track.id), trackStatus.state(row.track.id), onClick = { viewModel.play(index) }, onAddToQueue = { viewModel.addToQueue(row.track) })
+                    TrackRow(row.track, trackStatus.playable(row.track.id), trackStatus.state(row.track.id), onClick = { viewModel.play(index) }, onAddToQueue = { viewModel.addToQueue(row.track) }, onAddToPlaylist = { onAddToPlaylist(row.track.id) })
                 } else {
                     Spacer(Modifier.height(72.dp))
                 }

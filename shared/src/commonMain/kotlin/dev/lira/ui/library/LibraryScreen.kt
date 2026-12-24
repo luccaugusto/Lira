@@ -26,7 +26,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -45,6 +49,9 @@ import dev.lira.ui.components.EmptyMessage
 import dev.lira.ui.components.PlaylistListRow
 import dev.lira.ui.components.SearchButton
 import dev.lira.ui.components.TrackRow
+import dev.lira.ui.playlists.NewPlaylistDialog
+import dev.lira.ui.playlists.NewPlaylistRow
+import dev.lira.ui.playlists.PlaylistEdit
 import org.koin.compose.viewmodel.koinViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -54,6 +61,7 @@ fun LibraryScreen(
     onArtist: (String) -> Unit,
     onPlaylist: (String) -> Unit,
     onSearch: () -> Unit,
+    onAddToPlaylist: (String) -> Unit,
     viewModel: LibraryViewModel = koinViewModel(),
 ) {
     val tab by viewModel.tab.collectAsStateWithLifecycle()
@@ -61,6 +69,19 @@ fun LibraryScreen(
     val favouritesDownload by viewModel.favouritesDownload.collectAsStateWithLifecycle()
     val downloadedOnly by viewModel.downloadedOnly.collectAsStateWithLifecycle()
     val trackStatus by viewModel.trackStatus.collectAsStateWithLifecycle()
+    val newPlaylist by viewModel.newPlaylist.collectAsStateWithLifecycle()
+    var naming by remember { mutableStateOf(false) }
+
+    LaunchedEffect(newPlaylist) {
+        val created = newPlaylist as? PlaylistEdit.Done ?: return@LaunchedEffect
+        naming = false
+        viewModel.resetNewPlaylist()
+        onPlaylist(created.playlistId)
+    }
+
+    if (naming) {
+        NewPlaylistDialog(newPlaylist, onCreate = viewModel::createPlaylist, onDismiss = { naming = false })
+    }
 
     Scaffold(topBar = { TopAppBar(title = { Text("Library") }, actions = { SearchButton(onSearch) }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
@@ -91,6 +112,16 @@ fun LibraryScreen(
                         viewModel.playlists.collectAsLazyPagingItems(),
                         { it.id },
                         emptyText,
+                        header = if (downloadedOnly) {
+                            null
+                        } else {
+                            {
+                                NewPlaylistRow(onClick = {
+                                    viewModel.resetNewPlaylist()
+                                    naming = true
+                                })
+                            }
+                        },
                     ) { _, playlist ->
                         PlaylistListRow(playlist) { onPlaylist(playlist.id) }
                     }
@@ -111,7 +142,7 @@ fun LibraryScreen(
                         { it.id },
                         emptyText,
                     ) { index, track ->
-                        TrackRow(track, trackStatus.playable(track.id), trackStatus.state(track.id), onClick = { viewModel.playSongs(index, favoritesOnly = false) }, onAddToQueue = { viewModel.addToQueue(track) })
+                        TrackRow(track, trackStatus.playable(track.id), trackStatus.state(track.id), onClick = { viewModel.playSongs(index, favoritesOnly = false) }, onAddToQueue = { viewModel.addToQueue(track) }, onAddToPlaylist = { onAddToPlaylist(track.id) })
                     }
                     LibraryTab.Favourites -> PagedList(
                         viewModel.favouriteSongs.collectAsLazyPagingItems(),
@@ -119,7 +150,7 @@ fun LibraryScreen(
                         emptyText,
                         header = { FavouritesDownload(favouritesDownload, viewModel::downloadFavourites) },
                     ) { index, track ->
-                        TrackRow(track, trackStatus.playable(track.id), trackStatus.state(track.id), onClick = { viewModel.playSongs(index, favoritesOnly = true) }, onAddToQueue = { viewModel.addToQueue(track) })
+                        TrackRow(track, trackStatus.playable(track.id), trackStatus.state(track.id), onClick = { viewModel.playSongs(index, favoritesOnly = true) }, onAddToQueue = { viewModel.addToQueue(track) }, onAddToPlaylist = { onAddToPlaylist(track.id) })
                     }
                 }
             }
