@@ -1,0 +1,13 @@
+pub mod account;
+pub mod album;
+pub mod albums;
+pub mod artist;
+pub mod artists;
+pub mod downloads;
+pub mod favourites;
+pub mod home;
+pub mod playlist;
+pub mod playlists;
+pub mod search;
+pub mod signin;
+pub mod songs;

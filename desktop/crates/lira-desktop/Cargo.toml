@@ -1,0 +1,22 @@
+[package]
+name = "lira-desktop"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "lira"
+path = "src/main.rs"
+
+[dependencies]
+lira-core.workspace = true
+lira-jellyfin.workspace = true
+anyhow.workspace = true
+directories.workspace = true
+futures.workspace = true
+iced.workspace = true
+keyring.workspace = true
+mpris-server.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+zbus.workspace = true

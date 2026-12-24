@@ -1,0 +1,20 @@
+[package]
+name = "lira-jellyfin"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+lira-core.workspace = true
+async-trait.workspace = true
+futures.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+wiremock.workspace = true
+tempfile.workspace = true
