@@ -85,13 +85,20 @@ impl DownloadQuality {
         }
     }
 
-    pub fn from_str(value: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|q| q.as_str() == value)
-    }
-
     /// Falls back to [`DownloadQuality::Original`] for unknown or missing values.
     pub fn from_stored(value: Option<&str>) -> Self {
-        value.and_then(Self::from_str).unwrap_or_default()
+        value.and_then(|v| v.parse().ok()).unwrap_or_default()
+    }
+}
+
+impl std::str::FromStr for DownloadQuality {
+    type Err = ();
+
+    fn from_str(value: &str) -> Result<Self, ()> {
+        Self::ALL
+            .into_iter()
+            .find(|q| q.as_str() == value)
+            .ok_or(())
     }
 }
 
@@ -102,7 +109,7 @@ mod tests {
     #[test]
     fn ids_round_trip_and_unknown_falls_back_to_original() {
         for q in DownloadQuality::ALL {
-            assert_eq!(DownloadQuality::from_str(q.as_str()), Some(q));
+            assert_eq!(q.as_str().parse(), Ok(q));
         }
         assert_eq!(
             DownloadQuality::from_stored(Some("nope")),

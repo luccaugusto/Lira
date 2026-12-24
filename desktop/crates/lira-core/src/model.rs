@@ -16,12 +16,16 @@ impl AccountKind {
             AccountKind::Local => "local",
         }
     }
+}
 
-    pub fn from_str(value: &str) -> Option<Self> {
+impl std::str::FromStr for AccountKind {
+    type Err = ();
+
+    fn from_str(value: &str) -> Result<Self, ()> {
         match value {
-            "jellyfin" => Some(AccountKind::Jellyfin),
-            "local" => Some(AccountKind::Local),
-            _ => None,
+            "jellyfin" => Ok(AccountKind::Jellyfin),
+            "local" => Ok(AccountKind::Local),
+            _ => Err(()),
         }
     }
 }
@@ -176,8 +180,8 @@ mod tests {
     #[test]
     fn account_kind_round_trips_through_its_stored_string() {
         for kind in [AccountKind::Jellyfin, AccountKind::Local] {
-            assert_eq!(AccountKind::from_str(kind.as_str()), Some(kind));
+            assert_eq!(kind.as_str().parse(), Ok(kind));
         }
-        assert_eq!(AccountKind::from_str("other"), None);
+        assert_eq!("other".parse::<AccountKind>(), Err(()));
     }
 }

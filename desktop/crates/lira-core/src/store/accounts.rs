@@ -44,7 +44,7 @@ impl Store {
                     let kind: String = r.get(1)?;
                     Ok(Account {
                         id: r.get(0)?,
-                        kind: AccountKind::from_str(&kind).ok_or_else(|| {
+                        kind: kind.parse::<AccountKind>().map_err(|_| {
                             rusqlite::Error::FromSqlConversionFailure(
                                 1,
                                 rusqlite::types::Type::Text,
