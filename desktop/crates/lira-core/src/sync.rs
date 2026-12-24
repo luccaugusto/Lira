@@ -12,6 +12,8 @@ use crate::server::{LibraryKind, LibrarySource, RemoteItems, ServerError};
 use crate::store::library_write::SyncState;
 use crate::store::{Store, StoreError};
 
+/// How often a started `SyncRunner` syncs; pass it to `SyncRunner::new` outside tests.
+pub const DEFAULT_SYNC_PERIOD: Duration = Duration::from_secs(6 * 60 * 60);
 const PAGE_SIZE: u32 = 500;
 const ID_CHUNK: usize = 200;
 /// Re-fetches a little before the last sync, so items saved while it ran are not lost.
@@ -250,6 +252,7 @@ pub struct SyncRunner {
     period: Duration,
     listeners: Arc<Mutex<Vec<Listener>>>,
     task: Mutex<Option<JoinHandle<()>>>,
+    requested: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl SyncRunner {
@@ -259,6 +262,7 @@ impl SyncRunner {
             period,
             listeners: Arc::default(),
             task: Mutex::new(None),
+            requested: Mutex::new(None),
         }
     }
 
@@ -294,8 +298,30 @@ impl SyncRunner {
         self.stop_with(Some(handle));
     }
 
+    /// Stops the schedule and any requested sync; a sync cut short leaves the status idle.
     pub fn stop(&self) {
         self.stop_with(None);
+        if let Some(job) = self
+            .requested
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            job.abort();
+        }
+    }
+
+    /// Starts a sync in the background unless one started here is still running.
+    pub fn request(&self, account: AccountId) {
+        let mut job = self.requested.lock().unwrap_or_else(|e| e.into_inner());
+        if job.as_ref().is_some_and(|j| !j.is_finished()) {
+            return;
+        }
+        let sync = self.sync.clone();
+        let listeners = self.listeners.clone();
+        *job = Some(tokio::spawn(async move {
+            run(&sync, &listeners, account).await;
+        }));
     }
 
     fn stop_with(&self, next: Option<JoinHandle<()>>) {
@@ -775,6 +801,41 @@ mod tests {
         let before = synced.load(Ordering::SeqCst);
         assert!(runner.sync_now(f.account).await);
         assert_eq!(synced.load(Ordering::SeqCst), before + 1);
+    }
+
+    #[tokio::test]
+    async fn request_does_nothing_while_a_requested_sync_runs() {
+        let f = fixture().await;
+        f.source.with(|s| s.tracks.push(track("t1")));
+        let runner = SyncRunner::new(f.sync.clone(), DEFAULT_SYNC_PERIOD);
+        let synced = Arc::new(AtomicUsize::new(0));
+        let counter = synced.clone();
+        runner.on_synced(move |_| {
+            let counter = counter.clone();
+            async move {
+                counter.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+
+        runner.request(f.account);
+        runner.request(f.account);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while synced.load(Ordering::SeqCst) < 1 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("requested sync");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        assert_eq!(synced.load(Ordering::SeqCst), 1);
+        let runs = f.source.with(|s| {
+            s.changed_since_seen
+                .iter()
+                .filter(|(k, _)| *k == LibraryKind::Tracks)
+                .count()
+        });
+        assert_eq!(runs, 1);
     }
 
     #[tokio::test]
