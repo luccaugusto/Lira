@@ -1,30 +1,16 @@
 use rusqlite::OptionalExtension;
 
 use super::{Store, StoreError, Topic};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AccountRow {
-    pub id: i64,
-    pub kind: String,
-    pub server_id: String,
-    pub server_url: String,
-    pub server_name: String,
-    pub user_id: String,
-    pub user_name: String,
-}
+use crate::model::{Account, AccountId, AccountKind, Session};
 
 impl Store {
     /// Inserts the account or refreshes its server url and names; returns its id.
     pub async fn upsert_account(
         &self,
-        kind: &str,
-        server_id: &str,
-        server_url: &str,
-        server_name: &str,
-        user_id: &str,
-        user_name: &str,
-    ) -> Result<i64, StoreError> {
-        let p = [kind, server_id, server_url, server_name, user_id, user_name].map(str::to_owned);
+        kind: AccountKind,
+        session: &Session,
+    ) -> Result<AccountId, StoreError> {
+        let session = session.clone();
         self.call(move |conn| {
             conn.query_row(
                 "INSERT INTO accounts (kind, server_id, server_url, server_name, user_id, user_name)
@@ -34,23 +20,37 @@ impl Store {
                    server_name = excluded.server_name,
                    user_name = excluded.user_name
                  RETURNING id",
-                rusqlite::params_from_iter(p.iter()),
+                (
+                    kind.as_str(),
+                    &session.server_id,
+                    &session.server_url,
+                    &session.server_name,
+                    &session.user_id,
+                    &session.user_name,
+                ),
                 |r| r.get(0),
             )
         })
         .await
     }
 
-    pub async fn account(&self, id: i64) -> Result<Option<AccountRow>, StoreError> {
+    pub async fn account(&self, id: AccountId) -> Result<Option<Account>, StoreError> {
         self.call(move |conn| {
             conn.query_row(
                 "SELECT id, kind, server_id, server_url, server_name, user_id, user_name
                  FROM accounts WHERE id = ?1",
                 [id],
                 |r| {
-                    Ok(AccountRow {
+                    let kind: String = r.get(1)?;
+                    Ok(Account {
                         id: r.get(0)?,
-                        kind: r.get(1)?,
+                        kind: AccountKind::from_str(&kind).ok_or_else(|| {
+                            rusqlite::Error::FromSqlConversionFailure(
+                                1,
+                                rusqlite::types::Type::Text,
+                                format!("unknown account kind {kind}").into(),
+                            )
+                        })?,
                         server_id: r.get(2)?,
                         server_url: r.get(3)?,
                         server_name: r.get(4)?,
@@ -65,7 +65,7 @@ impl Store {
     }
 
     /// Removes the account and, by cascade, every row it owns.
-    pub async fn delete_account(&self, id: i64) -> Result<(), StoreError> {
+    pub async fn delete_account(&self, id: AccountId) -> Result<(), StoreError> {
         self.call(move |conn| {
             conn.execute("DELETE FROM accounts WHERE id = ?1", [id])
                 .map(|_| ())
@@ -77,7 +77,7 @@ impl Store {
         Ok(())
     }
 
-    pub async fn update_server_url(&self, id: i64, url: &str) -> Result<(), StoreError> {
+    pub async fn update_server_url(&self, id: AccountId, url: &str) -> Result<(), StoreError> {
         let url = url.to_owned();
         self.call(move |conn| {
             conn.execute(

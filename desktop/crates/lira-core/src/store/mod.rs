@@ -14,8 +14,6 @@ use rusqlite::Connection;
 use rusqlite_migration::{M, Migrations};
 use tokio::sync::watch;
 
-pub use accounts::AccountRow;
-
 /// Groups of data whose changes screens subscribe to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Topic {
@@ -107,6 +105,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{AccountId, AccountKind, Session};
 
     const ACCOUNT_TABLES: [&str; 11] = [
         "artists",
@@ -122,10 +121,20 @@ mod tests {
         "pending_plays",
     ];
 
-    async fn store_with_account() -> (Store, i64) {
+    fn session(url: &str, name: &str) -> Session {
+        Session {
+            server_id: "srv".into(),
+            server_url: url.into(),
+            server_name: "Home".into(),
+            user_id: "u1".into(),
+            user_name: name.into(),
+        }
+    }
+
+    async fn store_with_account() -> (Store, AccountId) {
         let store = Store::open_in_memory().unwrap();
         let id = store
-            .upsert_account("jellyfin", "srv", "http://h", "Home", "u1", "Ann")
+            .upsert_account(AccountKind::Jellyfin, &session("http://h", "Ann"))
             .await
             .unwrap();
         (store, id)
@@ -238,7 +247,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path().join("lira.db")).unwrap();
         let id = store
-            .upsert_account("jellyfin", "srv", "http://h", "Home", "u1", "Ann")
+            .upsert_account(AccountKind::Jellyfin, &session("http://h", "Ann"))
             .await
             .unwrap();
         store
@@ -284,7 +293,7 @@ mod tests {
     async fn accounts_upsert_update_and_settings() {
         let (store, id) = store_with_account().await;
         let again = store
-            .upsert_account("jellyfin", "srv", "http://h2", "Home2", "u1", "Ann2")
+            .upsert_account(AccountKind::Jellyfin, &session("http://h2", "Ann2"))
             .await
             .unwrap();
         assert_eq!(id, again);
