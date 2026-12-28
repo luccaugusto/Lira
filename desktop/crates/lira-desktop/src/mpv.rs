@@ -394,19 +394,15 @@ impl LoadMode {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct PlaylistEntry {
-    index: i64,
-    /// mpv plays it or has picked it to play next.
-    active: bool,
-}
-
 /// The mpv operations the engine needs.
 trait Port {
     /// Adds `media` to mpv's playlist and returns its playlist entry id.
     fn load_file(&mut self, media: &Media, mode: LoadMode, start_ms: u64) -> Result<i64, String>;
-    fn entry(&self, entry_id: i64) -> Option<PlaylistEntry>;
+    /// The playlist index of entry `entry_id`, if it is still in the playlist.
+    fn index_of(&self, entry_id: i64) -> Option<i64>;
     fn remove(&mut self, index: i64);
+    /// Removes every entry but the one mpv plays or has picked to play next, in one step on mpv's side.
+    fn clear(&mut self);
     /// False when the file can't be seeked yet.
     fn seek(&mut self, position_ms: u64) -> bool;
     fn stop(&mut self);
@@ -487,15 +483,10 @@ impl Engine {
                 if self.current.is_none() || self.ended {
                     return;
                 }
-                // An entry mpv already moved to stays: its start-file event is still queued.
-                self.upcoming.retain(|e| match port.entry(e.id) {
-                    Some(entry) if entry.active => true,
-                    Some(entry) => {
-                        port.remove(entry.index);
-                        false
-                    }
-                    None => false,
-                });
+                // Atomic in mpv, so an advance racing this command keeps the entry mpv moved to; its
+                // start-file event is then still queued.
+                port.clear();
+                self.upcoming.retain(|e| port.index_of(e.id).is_some());
                 if let Some(next) = next {
                     self.preload(port, next, LoadMode::AppendPlay);
                 }
@@ -533,8 +524,8 @@ impl Engine {
                 self.send(BackendEvent::AdvancedToNext { token: entry.token });
                 let played = self.current.replace(entry);
                 for old in played.iter().chain(&skipped[..index]) {
-                    if let Some(p) = port.entry(old.id) {
-                        port.remove(p.index);
+                    if let Some(index) = port.index_of(old.id) {
+                        port.remove(index);
                     }
                 }
                 self.started = true;
@@ -639,13 +630,6 @@ impl MpvPort {
         self.0.get_property::<i64>(name).ok()
     }
 
-    /// Reads a flag as a string: libmpv2's `bool` getter hands mpv a buffer smaller than the int it writes.
-    fn get_flag(&self, name: &str) -> bool {
-        self.0
-            .get_property::<String>(name)
-            .is_ok_and(|v| v == "yes")
-    }
-
     fn command(&self, name: &str, args: &[&str]) -> bool {
         match self.0.command(name, args) {
             Ok(()) => true,
@@ -741,17 +725,17 @@ impl Port for MpvPort {
         id.ok_or_else(|| "mpv didn't name the loaded entry.".to_string())
     }
 
-    fn entry(&self, entry_id: i64) -> Option<PlaylistEntry> {
+    fn index_of(&self, entry_id: i64) -> Option<i64> {
         let count = self.get_i64("playlist-count")?;
-        let index =
-            (0..count).find(|i| self.get_i64(&format!("playlist/{i}/id")) == Some(entry_id))?;
-        let active = self.get_flag(&format!("playlist/{index}/current"))
-            || self.get_flag(&format!("playlist/{index}/playing"));
-        Some(PlaylistEntry { index, active })
+        (0..count).find(|i| self.get_i64(&format!("playlist/{i}/id")) == Some(entry_id))
     }
 
     fn remove(&mut self, index: i64) {
         self.command("playlist-remove", &[&index.to_string()]);
+    }
+
+    fn clear(&mut self) {
+        self.command("playlist-clear", &[]);
     }
 
     fn seek(&mut self, position_ms: u64) -> bool {
@@ -822,6 +806,7 @@ mod tests {
             start_ms: u64,
         },
         Remove(i64),
+        Clear,
         Seek(u64),
         Stop,
         Paused(bool),
@@ -830,7 +815,7 @@ mod tests {
     #[derive(Default)]
     struct FakePort {
         calls: Vec<Call>,
-        /// `(entry id, active)` in playlist order.
+        /// `(entry id, mpv plays it or picked it to play next)` in playlist order.
         playlist: Vec<(i64, bool)>,
         last_id: i64,
         seekable: bool,
@@ -872,17 +857,19 @@ mod tests {
             Ok(self.last_id)
         }
 
-        fn entry(&self, entry_id: i64) -> Option<PlaylistEntry> {
+        fn index_of(&self, entry_id: i64) -> Option<i64> {
             let index = self.playlist.iter().position(|(id, _)| *id == entry_id)?;
-            Some(PlaylistEntry {
-                index: index as i64,
-                active: self.playlist[index].1,
-            })
+            Some(index as i64)
         }
 
         fn remove(&mut self, index: i64) {
             let (id, _) = self.playlist.remove(index as usize);
             self.calls.push(Call::Remove(id));
+        }
+
+        fn clear(&mut self) {
+            self.playlist.retain(|(_, active)| *active);
+            self.calls.push(Call::Clear);
         }
 
         fn seek(&mut self, position_ms: u64) -> bool {
@@ -1201,7 +1188,7 @@ mod tests {
         assert_eq!(
             h.port.calls,
             vec![
-                Call::Remove(2),
+                Call::Clear,
                 Call::Load {
                     token: 3,
                     mode: LoadMode::AppendPlay,
@@ -1241,7 +1228,7 @@ mod tests {
         // mpv moved to entry 2, but its start-file event is not handled yet.
         h.port.activate(2);
         h.command(Command::SetNext(Some(media(3))));
-        assert_eq!(h.port.ids(), vec![1, 2, 3]);
+        assert_eq!(h.port.ids(), vec![2, 3]);
         h.event(MpvEvent::EndFile {
             entry_id: 1,
             reason: EndReason::Eof,
@@ -1256,6 +1243,28 @@ mod tests {
         h.port.activate(3);
         h.event(MpvEvent::StartFile { entry_id: 3 });
         assert_eq!(h.take(), vec![BackendEvent::AdvancedToNext { token: 3 }]);
+    }
+
+    #[test]
+    fn a_current_entry_that_fails_with_a_preload_moves_on_to_it() {
+        let mut h = Harness::new();
+        h.playing_with_next();
+        h.event(MpvEvent::EndFile {
+            entry_id: 1,
+            reason: EndReason::Error("bad".into()),
+        });
+        h.port.activate(2);
+        h.event(MpvEvent::StartFile { entry_id: 2 });
+        assert_eq!(
+            h.take(),
+            vec![
+                BackendEvent::Failed {
+                    token: 1,
+                    reason: "bad".into()
+                },
+                BackendEvent::AdvancedToNext { token: 2 },
+            ]
+        );
     }
 
     #[test]
@@ -1441,6 +1450,110 @@ mod tests {
                 seen.last(),
                 Some(BackendEvent::Ended { token: 3, .. })
             ));
+        }
+
+        #[tokio::test]
+        async fn set_next_around_a_track_change_keeps_playing_in_order() {
+            let dir = tempfile::tempdir().unwrap();
+            let (tx, mut events) = unbounded_channel();
+            let mut backend = MpvBackend::with_options(tx, SILENT).unwrap();
+            let short = file(&dir, "short.wav", 250);
+            backend.load(
+                (1, file(&dir, "a.wav", 500)),
+                Some((2, short.clone())),
+                0,
+                false,
+            );
+            let mut seen = Vec::new();
+            let mut next_token = 3;
+            let mut near_change = false;
+            loop {
+                // While the first song is about to end, a new next is sent every 10 ms.
+                match tokio::time::timeout(Duration::from_millis(10), events.recv()).await {
+                    Ok(Some(event)) => {
+                        if matches!(event, BackendEvent::Position { token: 1, position_ms, .. } if position_ms >= 350)
+                        {
+                            near_change = true;
+                        }
+                        let ended = matches!(event, BackendEvent::Ended { .. });
+                        seen.push(event);
+                        if ended {
+                            break;
+                        }
+                    }
+                    Ok(None) => panic!("backend closed"),
+                    Err(_) => {}
+                }
+                if near_change && next_token < 40 {
+                    backend.set_next(Some((next_token, short.clone())));
+                    next_token += 1;
+                }
+                assert!(seen.len() < 10_000 && next_token < 1_000, "{seen:?}");
+            }
+            assert!(
+                !seen
+                    .iter()
+                    .any(|e| matches!(e, BackendEvent::Failed { .. })),
+                "{seen:?}"
+            );
+            let mut playing = 1;
+            for event in &seen {
+                match event {
+                    BackendEvent::AdvancedToNext { token } => {
+                        assert!(*token > playing, "{seen:?}");
+                        playing = *token;
+                    }
+                    BackendEvent::Position { token, .. } | BackendEvent::Ended { token, .. } => {
+                        assert_eq!(*token, playing, "{seen:?}")
+                    }
+                    _ => {}
+                }
+            }
+            assert!(playing > 1, "{seen:?}");
+        }
+
+        #[tokio::test]
+        async fn streams_send_the_header_fields() {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!(
+                "http://{}/Audio/a/universal",
+                listener.local_addr().unwrap()
+            );
+            let server = std::thread::spawn(move || {
+                use std::io::{Read, Write};
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                let mut buf = [0; 1024];
+                while !request.ends_with(b"\r\n\r\n") {
+                    let n = stream.read(&mut buf).unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buf[..n]);
+                }
+                let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+                String::from_utf8_lossy(&request).into_owned()
+            });
+            let (tx, mut events) = unbounded_channel();
+            let mut backend = MpvBackend::with_options(tx, SILENT).unwrap();
+            backend.load(
+                (
+                    1,
+                    Location::Stream {
+                        url,
+                        headers: vec![("X-Emby-Token".into(), "abc123".into())],
+                    },
+                ),
+                None,
+                0,
+                false,
+            );
+            let seen = until(&mut events, |e| matches!(e, BackendEvent::Failed { .. })).await;
+            assert!(
+                matches!(seen.last(), Some(BackendEvent::Failed { token: 1, reason }) if !reason.contains("abc123"))
+            );
+            let request = server.join().unwrap();
+            assert!(request.contains("X-Emby-Token: abc123\r\n"), "{request}");
         }
 
         #[tokio::test]
