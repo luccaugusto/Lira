@@ -5,14 +5,13 @@ use futures::future::BoxFuture;
 use iced::Element;
 use iced::widget::image::Handle;
 use lira_core::model::{AccountId, Track};
-use lira_core::playability::Playability;
 use lira_core::store::library::ListFilter;
 use lira_core::store::{Store, StoreError};
 
 use crate::covers::CoverKey;
 use crate::library::{self, LIST, LibraryList, PlayFrom, Source};
 use crate::message::Playback;
-use crate::widget::track_row::{self, track_row};
+use crate::widget::track_row::{self, SongStates, song_row};
 
 /// How many songs a tap on a song queues: that one and the ones after it.
 pub const SONGS_TO_QUEUE: i64 = 500;
@@ -65,13 +64,13 @@ impl Source for Songs {
         index: usize,
         track: &'a Track,
         cover: Option<&'a Handle>,
-        playability: &Playability,
+        states: &SongStates,
     ) -> Element<'a, Message> {
-        track_row(track, playability.is_playable(&track.id), None)
+        song_row(track, states)
             .cover(cover)
             .on_press(Message::Play(PlayFrom::Item(index)))
             .on_add_to_queue(Message::Playback(Playback::AddToQueue(vec![track.clone()])))
-            .edits(!playability.is_offline(), Message::Edit)
+            .edits(!states.is_offline(), Message::Edit)
             .into()
     }
 

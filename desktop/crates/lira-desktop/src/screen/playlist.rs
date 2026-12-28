@@ -2,20 +2,28 @@
 
 use futures::FutureExt;
 use futures::future::BoxFuture;
-use iced::Element;
 use iced::widget::image::Handle;
 use iced::widget::{button, column, row, text};
+use iced::{Element, Subscription, Task};
+use lira_core::downloads::CollectionKind;
 use lira_core::model::AccountId;
-use lira_core::playability::Playability;
 use lira_core::store::library::{PlaylistDetail, PlaylistTrack};
 use lira_core::store::{Store, StoreError};
 
 use crate::covers::CoverKey;
 use crate::library::{self, LIST, LibraryList, PlayFrom, Source, count_label, muted};
 use crate::message::Playback;
-use crate::widget::track_row::{self, track_row};
+use crate::screen::downloads::{DownloadToggle, ToggleMessage};
+use crate::services::Services;
+use crate::widget::track_row::{self, SongStates, song_row};
 
-pub type Message = library::Message<PlaylistTrack>;
+pub type ListMessage = library::Message<PlaylistTrack>;
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    List(ListMessage),
+    Download(ToggleMessage),
+}
 
 #[derive(Debug, Clone)]
 pub struct PlaylistTracks {
@@ -62,15 +70,15 @@ impl Source for PlaylistTracks {
         index: usize,
         item: &'a PlaylistTrack,
         cover: Option<&'a Handle>,
-        playability: &Playability,
-    ) -> Element<'a, Message> {
-        track_row(&item.track, playability.is_playable(&item.track.id), None)
+        states: &SongStates,
+    ) -> Element<'a, ListMessage> {
+        song_row(&item.track, states)
             .cover(cover)
-            .on_press(Message::Play(PlayFrom::Item(index)))
-            .on_add_to_queue(Message::Playback(Playback::AddToQueue(vec![
+            .on_press(ListMessage::Play(PlayFrom::Item(index)))
+            .on_add_to_queue(ListMessage::Playback(Playback::AddToQueue(vec![
                 item.track.clone(),
             ])))
-            .edits(!playability.is_offline(), Message::Edit)
+            .edits(!states.is_offline(), ListMessage::Edit)
             .into()
     }
 
@@ -141,17 +149,47 @@ fn playlist_play(detail: Option<PlaylistDetail>, from: PlayFrom) -> Playback {
 pub struct PlaylistPage {
     name: String,
     pub list: LibraryList<PlaylistTracks>,
+    download: DownloadToggle,
 }
 
 impl PlaylistPage {
     pub fn new(id: String, name: String, account: AccountId, key: u64) -> Self {
         Self {
             name,
+            download: DownloadToggle::new(CollectionKind::Playlist, id.clone(), account, key),
             list: LibraryList::new(PlaylistTracks { id }, account, key),
         }
     }
 
-    pub fn view<'a>(&'a self, playability: &'a Playability) -> Element<'a, Message> {
+    pub fn update(&mut self, message: Message, services: &Services) -> Task<Message> {
+        match message {
+            // The playlist's songs may have changed, and with them how many are downloaded.
+            Message::List(ListMessage::Changed) => Task::batch([
+                self.list
+                    .update(ListMessage::Changed, services)
+                    .map(Message::List),
+                self.download
+                    .update(ToggleMessage::Changed, &services.downloads)
+                    .map(Message::Download),
+            ]),
+            Message::List(message) => self.list.update(message, services).map(Message::List),
+            Message::Download(message) => self
+                .download
+                .update(message, &services.downloads)
+                .map(Message::Download),
+        }
+    }
+
+    pub fn subscription(&self, services: &Services) -> Subscription<Message> {
+        Subscription::batch([
+            self.list.subscription(services).map(Message::List),
+            self.download
+                .subscription(&services.store)
+                .map(Message::Download),
+        ])
+    }
+
+    pub fn view<'a>(&'a self, states: &'a SongStates) -> Element<'a, Message> {
         let count = self
             .list
             .total()
@@ -160,23 +198,29 @@ impl PlaylistPage {
         let mut header = column![text(&self.name).size(24), text(count).style(muted)]
             .spacing(4)
             .padding(16);
+        let mut actions = row![].spacing(8);
         if self.list.total().is_some_and(|total| total > 0) {
-            header = header.push(
-                row![
-                    button(text("Play")).on_press(Message::Play(PlayFrom::Start)),
+            actions = actions
+                .push(
+                    button(text("Play"))
+                        .on_press(Message::List(ListMessage::Play(PlayFrom::Start))),
+                )
+                .push(
                     button(text("Shuffle"))
                         .style(button::secondary)
-                        .on_press(Message::Play(PlayFrom::Shuffle)),
+                        .on_press(Message::List(ListMessage::Play(PlayFrom::Shuffle))),
+                )
+                .push(
                     button(text("Add to playlist"))
                         .style(button::secondary)
                         .on_press_maybe(
-                            (!playability.is_offline()).then_some(Message::AddAllToPlaylist)
+                            (!states.is_offline())
+                                .then_some(Message::List(ListMessage::AddAllToPlaylist)),
                         ),
-                ]
-                .spacing(8),
-            );
+                );
         }
-        column![header, self.list.view(playability)].into()
+        header = header.push(actions.push(self.download.view().map(Message::Download)));
+        column![header, self.list.view(states).map(Message::List)].into()
     }
 }
 

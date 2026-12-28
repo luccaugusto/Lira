@@ -8,6 +8,9 @@ use std::time::Duration;
 use anyhow::Context;
 use lira_core::clock::SystemClock;
 use lira_core::connectivity::Connectivity;
+use lira_core::downloads::storage::DownloadStorage;
+use lira_core::downloads::transport::HttpDownloadTransport;
+use lira_core::downloads::{DownloadedSongs, Downloads};
 use lira_core::favorites::Favorites;
 use lira_core::history::{PlayHistory, PlayHistoryUploader};
 use lira_core::model::{Account, PlayReport, Track};
@@ -29,7 +32,7 @@ use lira_jellyfin::library::JellyfinLibrarySource;
 use lira_jellyfin::play::JellyfinPlayServer;
 use tokio::sync::{mpsc, watch};
 
-use crate::covers::{CoverCache, CoverKey};
+use crate::covers::{CoverCache, CoverKey, LocalCovers};
 use crate::jellyfin::{JellyfinCovers, SignedInSource};
 use crate::mpv::{MpvBackend, StartError};
 use crate::network::NetworkManagerMonitor;
@@ -53,11 +56,7 @@ pub struct Services {
     pub client: JellyfinClient,
     /// Which songs can play right now; also whether the app is offline.
     pub playability: watch::Receiver<Playability>,
-    /// Ids of the signed-in account's downloaded songs.
-    #[allow(dead_code, reason = "downloads fill it in")]
-    downloaded: Arc<watch::Sender<HashSet<String>>>,
-    #[allow(dead_code, reason = "Wi-Fi-only downloads follow it")]
-    network: Arc<NetworkManagerMonitor>,
+    pub downloads: Downloads,
     /// `None` when the audio backend couldn't start; `playback_error` says why.
     pub playback: Option<PlaybackHandle>,
     pub playback_error: Option<String>,
@@ -81,13 +80,6 @@ impl Services {
             Arc::new(secrets),
             Arc::new(JellyfinSession(client.clone())),
         ));
-        let covers_dir = CoverCache::default_dir().unwrap_or_else(|| data_dir.join("covers"));
-        let covers = CoverCache::new(
-            covers_dir,
-            Arc::new(JellyfinCovers::new(client.clone())),
-            None,
-        );
-
         let edits = Arc::new(SignedInEdits {
             client: client.clone(),
             account: session.account(),
@@ -121,8 +113,29 @@ impl Services {
             session.account(),
             sync.status(),
         ));
-        let downloaded = Arc::new(watch::channel(HashSet::new()).0);
-        let playability = playability::follow(connectivity.online(), downloaded.subscribe());
+        let downloads = Downloads::new(
+            store.clone(),
+            DownloadStorage::new(data_dir.join("downloads")),
+            Arc::new(client.clone()),
+            Arc::new(HttpDownloadTransport::new()),
+            network,
+            Arc::new(SystemClock),
+            session.account(),
+        );
+        session.add_sign_out_hook(downloads.sign_out_hook());
+        let (downloaded, downloaded_rx) = watch::channel(HashSet::new());
+        tokio::spawn(follow_downloaded(downloads.songs(), downloaded));
+        let playability = playability::follow(connectivity.online(), downloaded_rx);
+
+        let covers_dir = CoverCache::default_dir().unwrap_or_else(|| data_dir.join("covers"));
+        let covers = CoverCache::new(
+            covers_dir,
+            Arc::new(JellyfinCovers::new(client.clone())),
+            Some(Arc::new(DownloadedCovers({
+                let downloads = downloads.clone();
+                move |item: &str, tag: &str| downloads.cover_file(item, tag)
+            }))),
+        );
 
         let play_server = Arc::new(SignedInPlayServer {
             client: client.clone(),
@@ -132,22 +145,29 @@ impl Services {
         let uploader =
             PlayHistoryUploader::spawn(history.clone(), session.account(), connectivity.online());
         {
-            let connectivity = connectivity.clone();
+            let (connectivity, downloads) = (connectivity.clone(), downloads.clone());
             sync.on_synced(move |account| {
                 connectivity.mark_reachable();
                 uploader.synced(account);
-                async {}
+                let downloads = downloads.clone();
+                async move { downloads.reconcile(account).await }
             });
         }
 
+        let locator = Arc::new(SongLocator {
+            downloads: downloads.clone(),
+            stream: StreamLocator(client.clone()),
+            online: connectivity.online(),
+        });
         let playback = Playback {
+            locator,
             server: play_server,
             history,
             online: connectivity.online(),
             playability: playability.clone(),
         };
         let (playback, playback_error) =
-            match start_playback(&store, &session, &covers, &client, playback).await {
+            match start_playback(&store, &session, &covers, playback).await {
                 Ok(handle) => {
                     tokio::spawn(recheck_on_failure(connectivity, handle.state()));
                     (Some(handle), None)
@@ -165,8 +185,7 @@ impl Services {
             library_source,
             client,
             playability,
-            downloaded,
-            network,
+            downloads,
             playback,
             playback_error,
             favorites,
@@ -194,6 +213,7 @@ impl Services {
 
 /// What playback shares with the rest of the services.
 struct Playback {
+    locator: Arc<dyn Locator>,
     server: Arc<SignedInPlayServer>,
     history: PlayHistory,
     online: watch::Receiver<bool>,
@@ -204,7 +224,6 @@ async fn start_playback(
     store: &Store,
     session: &SessionManager,
     covers: &CoverCache,
-    client: &JellyfinClient,
     playback: Playback,
 ) -> Result<PlaybackHandle, StartError> {
     let (events, events_rx) = mpsc::unbounded_channel();
@@ -221,7 +240,7 @@ async fn start_playback(
         backend,
         events_rx,
         CoordinatorDeps {
-            locator: Arc::new(StreamLocator(client.clone())),
+            locator: playback.locator,
             store: store.clone(),
             reporter,
             clock: Arc::new(SystemClock),
@@ -249,6 +268,68 @@ impl Locator for StreamLocator {
         let url = self.0.stream_url(&track.id)?;
         let headers = self.0.stream_headers();
         (!headers.is_empty()).then_some(Location::Stream { url, headers })
+    }
+}
+
+/// Plays a song from its downloaded file while that is on disk, else streams it while online.
+struct SongLocator {
+    downloads: Downloads,
+    stream: StreamLocator,
+    online: watch::Receiver<bool>,
+}
+
+impl Locator for SongLocator {
+    fn locate(&self, track: &Track) -> Option<Location> {
+        choose_location(
+            self.downloads.local_file(&track.id),
+            *self.online.borrow(),
+            || self.stream.locate(track),
+        )
+    }
+}
+
+fn choose_location(
+    file: Option<PathBuf>,
+    online: bool,
+    stream: impl FnOnce() -> Option<Location>,
+) -> Option<Location> {
+    match file {
+        Some(file) => Some(Location::File(file)),
+        None if online => stream(),
+        None => None,
+    }
+}
+
+/// Covers saved with downloaded songs, found by item and tag whatever size is asked for.
+struct DownloadedCovers<F>(F);
+
+impl<F> LocalCovers for DownloadedCovers<F>
+where
+    F: Fn(&str, &str) -> Option<PathBuf> + Send + Sync,
+{
+    fn find(&self, key: &CoverKey) -> Option<PathBuf> {
+        (self.0)(&key.item_id, &key.tag)
+    }
+}
+
+/// Keeps the ids of the downloaded songs, which decide what plays offline, in step with the
+/// downloads.
+async fn follow_downloaded(
+    mut songs: watch::Receiver<Arc<DownloadedSongs>>,
+    downloaded: watch::Sender<HashSet<String>>,
+) {
+    loop {
+        let ids = songs.borrow_and_update().downloaded_ids();
+        downloaded.send_if_modified(|current| {
+            let changed = *current != ids;
+            if changed {
+                *current = ids;
+            }
+            changed
+        });
+        if songs.changed().await.is_err() {
+            return;
+        }
     }
 }
 
@@ -464,6 +545,60 @@ mod tests {
     fn nothing_plays_while_signed_out() {
         let locator = StreamLocator(client(None));
         assert!(locator.locate(&test_track("t1", "Song")).is_none());
+    }
+
+    fn stream() -> Option<Location> {
+        Some(Location::Stream {
+            url: "http://server/Audio/t1/stream?static=true".into(),
+            headers: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn a_downloaded_file_plays_before_the_stream_online_or_not() {
+        let file = PathBuf::from("/downloads/1/t1.orig");
+        for online in [true, false] {
+            let location = choose_location(Some(file.clone()), online, || {
+                panic!("the stream isn't asked for")
+            });
+            assert!(matches!(location, Some(Location::File(path)) if path == file));
+        }
+    }
+
+    #[test]
+    fn a_song_without_a_file_streams_only_while_online() {
+        assert!(matches!(
+            choose_location(None, true, stream),
+            Some(Location::Stream { .. })
+        ));
+        assert!(choose_location(None, false, stream).is_none());
+        assert!(choose_location(None, true, || None).is_none());
+    }
+
+    #[test]
+    fn downloaded_covers_are_found_by_item_and_tag_at_any_size() {
+        let covers = DownloadedCovers(|item: &str, tag: &str| {
+            (item == "a1" && tag == "t1").then(|| PathBuf::from("/downloads/1/covers/a1-t1.jpg"))
+        });
+        for size in [80, 300] {
+            assert_eq!(
+                covers.find(&CoverKey::new("a1", "t1", size)),
+                Some(PathBuf::from("/downloads/1/covers/a1-t1.jpg"))
+            );
+        }
+        assert_eq!(covers.find(&CoverKey::new("a1", "t2", 80)), None);
+    }
+
+    #[tokio::test]
+    async fn the_downloaded_ids_follow_the_downloads() {
+        let (songs_tx, songs_rx) = watch::channel(Arc::new(DownloadedSongs::default()));
+        let (downloaded_tx, mut downloaded_rx) =
+            watch::channel(HashSet::from(["stale".to_string()]));
+        tokio::spawn(follow_downloaded(songs_rx, downloaded_tx));
+
+        downloaded_rx.changed().await.unwrap();
+        assert!(downloaded_rx.borrow_and_update().is_empty());
+        drop(songs_tx);
     }
 
     #[test]

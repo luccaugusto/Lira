@@ -5,11 +5,14 @@
 mod context_menu;
 
 use iced::widget::image::Handle;
+use std::sync::Arc;
 use std::time::Duration;
 
 use iced::widget::{button, column, container, row, text, tooltip};
 use iced::{Alignment, Color, Element, Fill, Theme};
+use lira_core::downloads::DownloadedSongs;
 use lira_core::model::Track;
+use lira_core::playability::Playability;
 
 use crate::covers::CoverKey;
 use crate::message::Edit;
@@ -24,6 +27,37 @@ const DISABLED_ALPHA: f32 = 0.38;
 const MENU_WIDTH: f32 = 180.0;
 
 pub use lira_core::downloads::DownloadState;
+
+/// What song rows show besides the song itself: whether it can play now and where its download
+/// stands.
+#[derive(Debug, Clone, Default)]
+pub struct SongStates {
+    pub playability: Playability,
+    pub downloads: Arc<DownloadedSongs>,
+}
+
+impl SongStates {
+    pub fn is_offline(&self) -> bool {
+        self.playability.is_offline()
+    }
+
+    pub fn is_playable(&self, track_id: &str) -> bool {
+        self.playability.is_playable(track_id)
+    }
+
+    pub fn download_state(&self, track_id: &str) -> Option<DownloadState> {
+        self.downloads.state(track_id)
+    }
+}
+
+/// A row for `track`, greyed out and marked as `states` says.
+pub fn song_row<'a, M>(track: &'a Track, states: &SongStates) -> TrackRow<'a, M> {
+    track_row(
+        track,
+        states.is_playable(&track.id),
+        states.download_state(&track.id),
+    )
+}
 
 /// The key of a track row's cover, when the track has one.
 pub fn cover_key(track: &Track) -> Option<CoverKey> {

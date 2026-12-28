@@ -5,7 +5,6 @@ use std::time::Duration;
 use iced::widget::{Space, column, container, scrollable, text};
 use iced::{Element, Fill, Subscription, Task};
 use lira_core::model::AccountId;
-use lira_core::playability::Playability;
 use lira_core::store::Store;
 use lira_core::store::search::SearchResults;
 
@@ -16,7 +15,7 @@ use crate::navigation::Page;
 use crate::screen::{albums, artists};
 use crate::services::Services;
 use crate::widget::cover::{self, Covers};
-use crate::widget::track_row::{self, track_row};
+use crate::widget::track_row::{self, SongStates, song_row};
 
 /// How long typing must pause before the search runs.
 pub const DEBOUNCE: Duration = Duration::from_millis(150);
@@ -139,7 +138,7 @@ impl Search {
         )
     }
 
-    pub fn view(&self, playability: &Playability) -> Element<'_, Message> {
+    pub fn view(&self, states: &SongStates) -> Element<'_, Message> {
         if let Some(error) = &self.error {
             return text(error).style(text::danger).into();
         }
@@ -175,13 +174,13 @@ impl Search {
             content = content.push(text("Songs").size(20)).push(column(
                 results.tracks.iter().enumerate().map(|(index, track)| {
                     let handle = track_row::cover_key(track).and_then(|key| self.covers.get(&key));
-                    track_row(track, playability.is_playable(&track.id), None)
+                    song_row(track, states)
                         .cover(handle)
                         .on_press(Message::Play(index))
                         .on_add_to_queue(Message::Playback(Playback::AddToQueue(vec![
                             track.clone(),
                         ])))
-                        .edits(!playability.is_offline(), Message::Edit)
+                        .edits(!states.is_offline(), Message::Edit)
                         .into()
                 }),
             ));

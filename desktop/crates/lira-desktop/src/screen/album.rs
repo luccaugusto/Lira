@@ -3,9 +3,9 @@
 use iced::widget::image::Handle;
 use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Element, Fill, Subscription, Task};
+use lira_core::downloads::CollectionKind;
 use lira_core::favorites::FavoriteKind;
 use lira_core::model::{AccountId, Track};
-use lira_core::playability::Playability;
 use lira_core::store::Store;
 use lira_core::store::library::AlbumDetail;
 
@@ -13,9 +13,10 @@ use crate::covers::{CoverCache, CoverKey};
 use crate::library::{PlayFrom, count_label, image_key, library_changes, muted};
 use crate::message::{Edit, Playback};
 use crate::navigation::Page;
+use crate::screen::downloads::{DownloadToggle, ToggleMessage};
 use crate::services::Services;
 use crate::widget::cover::{self, Covers, cover};
-use crate::widget::track_row::track_row;
+use crate::widget::track_row::{SongStates, song_row};
 
 const COVER: f32 = 160.0;
 const COVER_SIZE: u32 = 2 * COVER as u32;
@@ -32,6 +33,7 @@ pub enum Message {
     Playback(Playback),
     /// A change to the library on the server; the app handles it.
     Edit(Edit),
+    Download(ToggleMessage),
 }
 
 enum Load {
@@ -49,6 +51,7 @@ pub struct AlbumPage {
     /// Numbers the latest load; answers to older ones are dropped.
     query: u64,
     covers: Covers,
+    download: DownloadToggle,
 }
 
 impl AlbumPage {
@@ -56,6 +59,7 @@ impl AlbumPage {
         Self {
             account,
             key,
+            download: DownloadToggle::new(CollectionKind::Album, id.clone(), account, key),
             id,
             load: Load::Loading,
             query: 0,
@@ -64,7 +68,20 @@ impl AlbumPage {
     }
 
     pub fn update(&mut self, message: Message, services: &Services) -> Task<Message> {
-        self.apply(message, &services.store, &services.covers)
+        match message {
+            Message::Download(message) => self
+                .download
+                .update(message, &services.downloads)
+                .map(Message::Download),
+            // The album's songs may have changed, and with them how many are downloaded.
+            Message::Changed => Task::batch([
+                self.apply(Message::Changed, &services.store, &services.covers),
+                self.download
+                    .update(ToggleMessage::Changed, &services.downloads)
+                    .map(Message::Download),
+            ]),
+            message => self.apply(message, &services.store, &services.covers),
+        }
     }
 
     fn apply(&mut self, message: Message, store: &Store, covers: &CoverCache) -> Task<Message> {
@@ -99,11 +116,13 @@ impl AlbumPage {
                 Load::Loaded(detail) => Task::done(Message::Playback(album_play(detail, from))),
                 _ => Task::none(),
             },
-            Message::Open(_) | Message::Playback(_) | Message::Edit(_) => Task::none(),
+            Message::Open(_) | Message::Playback(_) | Message::Edit(_) | Message::Download(_) => {
+                Task::none()
+            }
         }
     }
 
-    pub fn view(&self, playability: &Playability) -> Element<'_, Message> {
+    pub fn view(&self, states: &SongStates) -> Element<'_, Message> {
         let detail = match &self.load {
             Load::Loading => return Space::new().into(),
             Load::Missing => return notice("This album is no longer in your library."),
@@ -126,7 +145,7 @@ impl AlbumPage {
         if let Some(year) = album.year {
             facts = format!("{year} · {facts}");
         }
-        let editable = !playability.is_offline();
+        let editable = !states.is_offline();
         let header = row![
             cover(handle, COVER, 1.0),
             column![
@@ -148,6 +167,7 @@ impl AlbumPage {
                             (editable && !detail.tracks.is_empty())
                                 .then(|| Message::Edit(Edit::add_to_playlist(&detail.tracks))),
                         ),
+                    self.download.view().map(Message::Download),
                 ]
                 .spacing(8),
             ]
@@ -156,7 +176,7 @@ impl AlbumPage {
         .spacing(20);
 
         let tracks = column(detail.tracks.iter().enumerate().map(|(index, track)| {
-            track_row(track, playability.is_playable(&track.id), None)
+            song_row(track, states)
                 .number(display_number(track, index))
                 .on_press(Message::Play(PlayFrom::Item(index)))
                 .on_add_to_queue(Message::Playback(Playback::AddToQueue(vec![track.clone()])))
@@ -170,8 +190,13 @@ impl AlbumPage {
     }
 
     pub fn subscription(&self, services: &Services) -> Subscription<Message> {
-        library_changes(("album", self.account, self.key), &services.store)
-            .map(|_| Message::Changed)
+        Subscription::batch([
+            library_changes(("album", self.account, self.key), &services.store)
+                .map(|_| Message::Changed),
+            self.download
+                .subscription(&services.store)
+                .map(Message::Download),
+        ])
     }
 }
 

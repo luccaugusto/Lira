@@ -3,16 +3,17 @@
 use iced::widget::{center, text};
 use iced::{Element, Subscription, Task};
 use lira_core::model::AccountId;
-use lira_core::playability::Playability;
 
 use crate::app::Section;
 use crate::library::LibraryList;
 use crate::message::{Edit, Playback};
 use crate::navigation::Page;
 use crate::screen::{
-    album, albums, artist, artists, favourites, home, playlist, playlists, search, songs,
+    album, albums, artist, artists, downloads, favourites, home, playlist, playlists, search,
+    songs,
 };
 use crate::services::Services;
+use crate::widget::track_row::SongStates;
 
 pub enum Content {
     Home(home::Home),
@@ -25,8 +26,7 @@ pub enum Content {
     Album(album::AlbumPage),
     Artist(artist::ArtistPage),
     Playlist(playlist::PlaylistPage),
-    /// Not built yet.
-    Downloads,
+    Downloads(downloads::DownloadsScreen),
     /// The shell shows its own account screen.
     Account,
 }
@@ -43,6 +43,7 @@ pub enum Message {
     Album(album::Message),
     Artist(artist::Message),
     Playlist(playlist::Message),
+    Downloads(downloads::Message),
 }
 
 impl Message {
@@ -58,7 +59,8 @@ impl Message {
             | Message::Search(search::Message::Open(page))
             | Message::Album(album::Message::Open(page))
             | Message::Artist(artist::Message::Open(page))
-            | Message::Playlist(List::Open(page)) => Some(page),
+            | Message::Playlist(playlist::Message::List(List::Open(page)))
+            | Message::Downloads(downloads::Message::Open(page)) => Some(page),
             Message::Favourites(message) => message.opened(),
             _ => None,
         }
@@ -70,7 +72,7 @@ impl Message {
         use crate::library::Message as List;
         match self {
             Message::Songs(List::Playback(playback))
-            | Message::Playlist(List::Playback(playback))
+            | Message::Playlist(playlist::Message::List(List::Playback(playback)))
             | Message::Search(search::Message::Playback(playback))
             | Message::Album(album::Message::Playback(playback))
             | Message::Artist(artist::Message::Playback(playback)) => Some(playback),
@@ -85,7 +87,7 @@ impl Message {
         use crate::library::Message as List;
         match self {
             Message::Songs(List::Edit(edit))
-            | Message::Playlist(List::Edit(edit))
+            | Message::Playlist(playlist::Message::List(List::Edit(edit)))
             | Message::Search(search::Message::Edit(edit))
             | Message::Album(album::Message::Edit(edit))
             | Message::Artist(artist::Message::Edit(edit)) => Some(edit),
@@ -115,7 +117,7 @@ impl Content {
                 key,
             )),
             Section::Favourites => Content::Favourites(favourites::Favourites::new(account, key)),
-            Section::Downloads => Content::Downloads,
+            Section::Downloads => Content::Downloads(downloads::DownloadsScreen::new(account, key)),
             Section::Account => Content::Account,
         }
     }
@@ -177,26 +179,30 @@ impl Content {
                 screen.update(m, services).map(Message::Artist)
             }
             (Content::Playlist(screen), Message::Playlist(m)) => {
-                screen.list.update(m, services).map(Message::Playlist)
+                screen.update(m, services).map(Message::Playlist)
+            }
+            (Content::Downloads(screen), Message::Downloads(m)) => {
+                screen.update(m, services).map(Message::Downloads)
             }
             _ => Task::none(),
         }
     }
 
-    /// Song rows are greyed out and inert where `playability` says they can't play.
-    pub fn view<'a>(&'a self, playability: &'a Playability) -> Element<'a, Message> {
+    /// Song rows are greyed out and inert where `states` says they can't play.
+    pub fn view<'a>(&'a self, states: &'a SongStates) -> Element<'a, Message> {
         match self {
             Content::Home(screen) => screen.view().map(Message::Home),
-            Content::Albums(screen) => screen.view(playability).map(Message::Albums),
-            Content::Artists(screen) => screen.view(playability).map(Message::Artists),
-            Content::Songs(screen) => screen.view(playability).map(Message::Songs),
-            Content::Playlists(screen) => screen.view(playability).map(Message::Playlists),
-            Content::Favourites(screen) => screen.view(playability).map(Message::Favourites),
-            Content::Search(screen) => screen.view(playability).map(Message::Search),
-            Content::Album(screen) => screen.view(playability).map(Message::Album),
-            Content::Artist(screen) => screen.view(playability).map(Message::Artist),
-            Content::Playlist(screen) => screen.view(playability).map(Message::Playlist),
-            Content::Downloads | Content::Account => center(text("Nothing here yet.")).into(),
+            Content::Albums(screen) => screen.view(states).map(Message::Albums),
+            Content::Artists(screen) => screen.view(states).map(Message::Artists),
+            Content::Songs(screen) => screen.view(states).map(Message::Songs),
+            Content::Playlists(screen) => screen.view(states).map(Message::Playlists),
+            Content::Favourites(screen) => screen.view(states).map(Message::Favourites),
+            Content::Search(screen) => screen.view(states).map(Message::Search),
+            Content::Album(screen) => screen.view(states).map(Message::Album),
+            Content::Artist(screen) => screen.view(states).map(Message::Artist),
+            Content::Playlist(screen) => screen.view(states).map(Message::Playlist),
+            Content::Downloads(screen) => screen.view().map(Message::Downloads),
+            Content::Account => center(text("Nothing here yet.")).into(),
         }
     }
 
@@ -211,8 +217,9 @@ impl Content {
             Content::Search(screen) => screen.subscription(services).map(Message::Search),
             Content::Album(screen) => screen.subscription(services).map(Message::Album),
             Content::Artist(screen) => screen.subscription(services).map(Message::Artist),
-            Content::Playlist(screen) => screen.list.subscription(services).map(Message::Playlist),
-            Content::Downloads | Content::Account => Subscription::none(),
+            Content::Playlist(screen) => screen.subscription(services).map(Message::Playlist),
+            Content::Downloads(screen) => screen.subscription(services).map(Message::Downloads),
+            Content::Account => Subscription::none(),
         }
     }
 }

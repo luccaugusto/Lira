@@ -5,13 +5,13 @@ use futures::future::BoxFuture;
 use iced::Element;
 use iced::widget::image::Handle;
 use lira_core::model::{AccountId, Artist};
-use lira_core::playability::Playability;
 use lira_core::store::library::ListFilter;
 use lira_core::store::{Store, StoreError};
 
 use crate::covers::CoverKey;
 use crate::library::{self, LIST, LibraryList, ROW_COVER_SIZE, Source, image_key, media_row};
 use crate::navigation::Page;
+use crate::widget::track_row::SongStates;
 
 pub type Message = library::Message<Artist>;
 pub type Screen = LibraryList<Artists>;
@@ -61,7 +61,7 @@ impl Source for Artists {
         _index: usize,
         artist: &'a Artist,
         cover: Option<&'a Handle>,
-        _playability: &Playability,
+        _states: &SongStates,
     ) -> Element<'a, Message> {
         row(artist, cover).map(Message::Open)
     }

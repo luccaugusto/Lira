@@ -4,7 +4,6 @@ use iced::widget::{Space, column, container, row, scrollable, text};
 use iced::{Element, Fill, Subscription, Task};
 use lira_core::favorites::FavoriteKind;
 use lira_core::model::{AccountId, Track};
-use lira_core::playability::Playability;
 use lira_core::store::Store;
 use lira_core::store::library::ArtistDetail;
 
@@ -16,7 +15,7 @@ use crate::screen::album::favorite_button;
 use crate::screen::albums;
 use crate::services::Services;
 use crate::widget::cover::{self, Covers, cover};
-use crate::widget::track_row::{self, track_row};
+use crate::widget::track_row::{self, SongStates, song_row};
 
 const COVER: f32 = 120.0;
 const COVER_SIZE: u32 = 2 * COVER as u32;
@@ -107,7 +106,7 @@ impl ArtistPage {
         }
     }
 
-    pub fn view(&self, playability: &Playability) -> Element<'_, Message> {
+    pub fn view(&self, states: &SongStates) -> Element<'_, Message> {
         let detail = match &self.load {
             Load::Loading => return Space::new().into(),
             Load::Missing => {
@@ -119,7 +118,7 @@ impl ArtistPage {
             Load::Loaded(detail) => detail,
         };
         let artist = &detail.artist;
-        let editable = !playability.is_offline();
+        let editable = !states.is_offline();
         let handle = header_cover(detail).and_then(|key| self.covers.get(&key));
         let header = row![
             cover(handle, COVER, 1.0),
@@ -157,7 +156,7 @@ impl ArtistPage {
                     .push(column(songs.iter().enumerate().map(|(index, track)| {
                         let handle =
                             track_row::cover_key(track).and_then(|key| self.covers.get(&key));
-                        track_row(track, playability.is_playable(&track.id), None)
+                        song_row(track, states)
                             .cover(handle)
                             .on_press(Message::Play(index))
                             .on_add_to_queue(Message::Playback(Playback::AddToQueue(vec![

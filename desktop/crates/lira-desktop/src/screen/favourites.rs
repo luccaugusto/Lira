@@ -1,14 +1,16 @@
 //! Favourite songs, albums and artists, one tab each.
 
-use iced::widget::{button, column, row};
-use iced::{Element, Subscription, Task};
+use iced::widget::{Space, button, column, row};
+use iced::{Element, Fill, Subscription, Task};
+use lira_core::downloads::CollectionKind;
 use lira_core::model::AccountId;
-use lira_core::playability::Playability;
 use lira_core::store::library::ListFilter;
 
-use crate::library::LibraryList;
+use crate::library::{LibraryList, library_changes};
+use crate::screen::downloads::{DownloadToggle, ToggleMessage};
 use crate::screen::{albums, artists, songs};
 use crate::services::Services;
+use crate::widget::track_row::SongStates;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -35,6 +37,7 @@ pub enum Message {
     Songs(songs::Message),
     Albums(albums::Message),
     Artists(artists::Message),
+    Download(ToggleMessage),
 }
 
 enum List {
@@ -48,6 +51,8 @@ pub struct Favourites {
     key: u64,
     tab: Tab,
     list: List,
+    /// Downloads the favourite songs.
+    download: DownloadToggle,
 }
 
 const FAVOURITES: ListFilter = ListFilter {
@@ -62,6 +67,7 @@ impl Favourites {
             key,
             tab: Tab::Songs,
             list: list(Tab::Songs, account, key, false),
+            download: DownloadToggle::new(CollectionKind::Favourites, "", account, key),
         }
     }
 
@@ -84,6 +90,10 @@ impl Favourites {
             (Message::Artists(message), List::Artists(screen)) => {
                 screen.update(message, services).map(Message::Artists)
             }
+            (Message::Download(message), _) => self
+                .download
+                .update(message, &services.downloads)
+                .map(Message::Download),
             // A load that finished after the tab changed.
             _ => Task::none(),
         }
@@ -98,7 +108,7 @@ impl Favourites {
         filter.downloaded_only
     }
 
-    pub fn view<'a>(&'a self, playability: &'a Playability) -> Element<'a, Message> {
+    pub fn view<'a>(&'a self, states: &'a SongStates) -> Element<'a, Message> {
         let tabs = row(Tab::ALL.iter().map(|&tab| {
             let style = if tab == self.tab {
                 button::primary
@@ -111,11 +121,13 @@ impl Favourites {
                 .into()
         }))
         .spacing(8)
+        .push(Space::new().width(Fill))
+        .push(self.download.view().map(Message::Download))
         .padding(12);
         let content = match &self.list {
-            List::Songs(screen) => screen.view(playability).map(Message::Songs),
-            List::Albums(screen) => screen.view(playability).map(Message::Albums),
-            List::Artists(screen) => screen.view(playability).map(Message::Artists),
+            List::Songs(screen) => screen.view(states).map(Message::Songs),
+            List::Albums(screen) => screen.view(states).map(Message::Albums),
+            List::Artists(screen) => screen.view(states).map(Message::Artists),
         };
         column![tabs, content].into()
     }
@@ -129,11 +141,20 @@ impl Favourites {
     }
 
     pub fn subscription(&self, services: &Services) -> Subscription<Message> {
-        match &self.list {
+        let list = match &self.list {
             List::Songs(screen) => screen.subscription(services).map(Message::Songs),
             List::Albums(screen) => screen.subscription(services).map(Message::Albums),
             List::Artists(screen) => screen.subscription(services).map(Message::Artists),
-        }
+        };
+        // Favourites change with the library, and with them how many are downloaded.
+        let favourites_changed =
+            library_changes(("favourites", self.account, self.key), &services.store)
+                .map(|_| ToggleMessage::Changed);
+        let download = Subscription::batch([
+            self.download.subscription(&services.store),
+            favourites_changed,
+        ]);
+        Subscription::batch([list, download.map(Message::Download)])
     }
 }
 
