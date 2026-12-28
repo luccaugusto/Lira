@@ -1,11 +1,8 @@
 //! Exposes playback on the session bus as an MPRIS media player, for media keys, desktop widgets
 //! and `playerctl`.
 
-// Remove once the app calls `spawn`.
-#![expect(dead_code)]
-
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::Context;
@@ -63,11 +60,9 @@ async fn run(
     art: Arc<Art>,
     ready: std::sync::mpsc::Sender<anyhow::Result<()>>,
 ) {
-    let volume = Arc::new(Mutex::new(1.0));
     let player = LiraPlayer {
         handle: handle.clone(),
         art: art.clone(),
-        volume: volume.clone(),
     };
     let server = match Server::new(BUS_NAME_SUFFIX, player).await {
         Ok(server) => server,
@@ -79,14 +74,13 @@ async fn run(
         }
     };
     let _ = ready.send(Ok(()));
-    publish_changes(&server, handle.state(), &art, &volume).await;
+    publish_changes(&server, handle.state(), &art).await;
 }
 
 async fn publish_changes(
     server: &Server<LiraPlayer>,
     mut state: watch::Receiver<PlaybackState>,
     art: &Arc<Art>,
-    volume: &Mutex<f64>,
 ) {
     let (mut view, mut clock) = {
         let current = state.borrow_and_update();
@@ -95,7 +89,6 @@ async fn publish_changes(
             PositionClock::new(&current),
         )
     };
-    let mut published_volume = *volume.lock().unwrap();
     loop {
         if state.changed().await.is_err() {
             return;
@@ -105,12 +98,7 @@ async fn publish_changes(
             let seeked = clock.update(&current);
             (View::of(&current, art.as_ref()), seeked)
         };
-        let mut properties = next.changes_from(&view);
-        let volume_now = *volume.lock().unwrap();
-        if volume_now != published_volume {
-            published_volume = volume_now;
-            properties.push(Property::Volume(volume_now));
-        }
+        let properties = next.changes_from(&view);
         view = next;
         if !properties.is_empty()
             && let Err(e) = server.properties_changed(properties).await
@@ -132,7 +120,6 @@ async fn publish_changes(
 struct LiraPlayer {
     handle: PlaybackHandle,
     art: Arc<Art>,
-    volume: Arc<Mutex<f64>>,
 }
 
 impl LiraPlayer {
@@ -300,7 +287,7 @@ impl PlayerInterface for LiraPlayer {
     }
 
     async fn volume(&self) -> fdo::Result<Volume> {
-        Ok(*self.volume.lock().unwrap())
+        Ok(volume(&self.state()))
     }
 
     async fn set_volume(&self, volume: Volume) -> zbus::Result<()> {
@@ -309,8 +296,8 @@ impl PlayerInterface for LiraPlayer {
         } else {
             return Ok(());
         };
-        *self.volume.lock().unwrap() = volume;
         self.handle.set_volume((volume * 100.0).round() as u8);
+        self.handle.settled().await;
         Ok(())
     }
 
@@ -358,6 +345,7 @@ struct View {
     loop_status: LoopStatus,
     shuffle: bool,
     metadata: Metadata,
+    volume: Volume,
     has_current: bool,
 }
 
@@ -368,6 +356,7 @@ impl View {
             loop_status: loop_status(state.queue.repeat),
             shuffle: state.queue.shuffle,
             metadata: metadata(state, art),
+            volume: volume(state),
             has_current: state.current().is_some(),
         }
     }
@@ -385,6 +374,9 @@ impl View {
         }
         if self.metadata != before.metadata {
             changed.push(Property::Metadata(self.metadata.clone()));
+        }
+        if self.volume != before.volume {
+            changed.push(Property::Volume(self.volume));
         }
         if self.has_current != before.has_current {
             let on = self.has_current;
@@ -446,6 +438,10 @@ fn playback_status(state: &PlaybackState) -> PlaybackStatus {
         (Some(_), true) => PlaybackStatus::Paused,
         (Some(_), false) => PlaybackStatus::Playing,
     }
+}
+
+fn volume(state: &PlaybackState) -> Volume {
+    f64::from(state.volume) / 100.0
 }
 
 fn loop_status(repeat: RepeatMode) -> LoopStatus {
@@ -576,6 +572,7 @@ mod tests {
             position_ms: 5_000,
             duration_ms: Some(180_000),
             paused: false,
+            volume: 100,
             error: None,
         }
     }
@@ -699,6 +696,16 @@ mod tests {
             after.changes_from(&before),
             vec![Property::PlaybackStatus(PlaybackStatus::Paused)]
         );
+    }
+
+    #[test]
+    fn volume_follows_the_playback_state() {
+        let art = |_: &Track| None;
+        let mut state = state_with(vec![track("Song")]);
+        let before = View::of(&state, &art);
+        state.volume = 40;
+        let after = View::of(&state, &art);
+        assert_eq!(after.changes_from(&before), vec![Property::Volume(0.4)]);
     }
 
     #[test]

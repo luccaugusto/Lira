@@ -1,21 +1,38 @@
 //! The long-lived services every screen talks to, built once at start.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Context;
 use lira_core::clock::SystemClock;
-use lira_core::model::Account;
+use lira_core::history::PlayHistory;
+use lira_core::model::{Account, PlayReport, Track};
+use lira_core::playback::{CoordinatorDeps, PlaybackCoordinator, PlaybackHandle, PlaybackState};
+use lira_core::report::PlayReporter;
+use lira_core::server::{
+    Location, Locator, PlayHistoryServer, PlayReportServer, ReplayGain, ServerError,
+};
 use lira_core::session::{AddressLookup, SessionManager, SessionServer};
 use lira_core::store::Store;
 use lira_core::sync::{DEFAULT_SYNC_PERIOD, LibrarySync, SyncRunner};
 use lira_jellyfin::client::{DeviceInfo, JellyfinClient};
 use lira_jellyfin::connect::ServerLookup;
 use lira_jellyfin::library::JellyfinLibrarySource;
+use lira_jellyfin::play::JellyfinPlayServer;
+use tokio::sync::{mpsc, watch};
 
-use crate::covers::CoverCache;
+use crate::covers::{CoverCache, CoverKey};
 use crate::jellyfin::{JellyfinCovers, SignedInSource};
+use crate::mpv::{MpvBackend, StartError};
 use crate::secrets::Secrets;
+use crate::widget::track_row;
+use crate::{mpris, player_bar};
+
+const VOLUME_KEY: &str = "volume";
+const REPLAY_GAIN_KEY: &str = "replay_gain";
+/// How long the volume must stay put before it is saved, so a slider drag is one write.
+const VOLUME_SAVE_DELAY: Duration = Duration::from_millis(500);
 
 /// Cheap-to-clone handle on the app's services.
 #[derive(Clone)]
@@ -26,10 +43,14 @@ pub struct Services {
     pub sync: Arc<SyncRunner>,
     library_source: Arc<SignedInSource>,
     pub client: JellyfinClient,
+    /// `None` when the audio backend couldn't start; `playback_error` says why.
+    pub playback: Option<PlaybackHandle>,
+    pub playback_error: Option<String>,
 }
 
 impl Services {
-    /// Opens the database in `data_dir` and wires the services; nobody is signed in yet.
+    /// Opens the database in `data_dir` and wires the services; nobody is signed in yet. The
+    /// services' tasks run on the calling runtime, which must outlive them.
     pub async fn open(data_dir: &Path, secrets: Secrets) -> anyhow::Result<Self> {
         let store = Store::open(data_dir.join("lira.db")).context("opening the database")?;
         let device = DeviceInfo {
@@ -69,6 +90,14 @@ impl Services {
                 })
             }));
         }
+        let (playback, playback_error) =
+            match start_playback(&store, &client, &session, &covers).await {
+                Ok(handle) => (Some(handle), None),
+                Err(error) => {
+                    tracing::error!("playback is off: {error}");
+                    (None, Some(error.to_string()))
+                }
+            };
         Ok(Self {
             store,
             session,
@@ -76,6 +105,8 @@ impl Services {
             sync,
             library_source,
             client,
+            playback,
+            playback_error,
         })
     }
 
@@ -95,6 +126,156 @@ impl Services {
             self.sync.request(account.id);
         }
     }
+}
+
+async fn start_playback(
+    store: &Store,
+    client: &JellyfinClient,
+    session: &SessionManager,
+    covers: &CoverCache,
+) -> Result<PlaybackHandle, StartError> {
+    let (events, events_rx) = mpsc::unbounded_channel();
+    let backend = MpvBackend::new(events)?;
+    let account = session.account();
+    let server = Arc::new(SignedInPlayServer {
+        client: client.clone(),
+        account: account.clone(),
+    });
+    // Always online until the app follows connectivity.
+    let online = watch::channel(true).1;
+    let reporter = PlayReporter::spawn(
+        server.clone(),
+        PlayHistory::new(store.clone(), server),
+        account.clone(),
+        online,
+        Arc::new(SystemClock),
+    );
+    let handle = PlaybackCoordinator::spawn(
+        backend,
+        events_rx,
+        CoordinatorDeps {
+            locator: Arc::new(StreamLocator(client.clone())),
+            store: store.clone(),
+            reporter,
+            clock: Arc::new(SystemClock),
+            account,
+        },
+    );
+    let settings = PlaybackSettings::load(store).await;
+    handle.set_volume(settings.volume);
+    handle.set_replay_gain(settings.replay_gain);
+    tokio::spawn(persist_volume(store.clone(), handle.state()));
+
+    let covers = covers.clone();
+    if let Err(error) = mpris::spawn(handle.clone(), move |track| cached_cover(&covers, track)) {
+        tracing::warn!("media keys and desktop controls are off: {error:#}");
+    }
+    Ok(handle)
+}
+
+/// Plays songs as streams from the signed-in server; nothing while signed out.
+struct StreamLocator(JellyfinClient);
+
+impl Locator for StreamLocator {
+    fn locate(&self, track: &Track) -> Option<Location> {
+        let url = self.0.stream_url(&track.id)?;
+        let headers = self.0.stream_headers();
+        (!headers.is_empty()).then_some(Location::Stream { url, headers })
+    }
+}
+
+/// Play reports and offline plays for whoever is signed in.
+struct SignedInPlayServer {
+    client: JellyfinClient,
+    account: watch::Receiver<Option<Account>>,
+}
+
+impl SignedInPlayServer {
+    fn server(&self) -> Result<JellyfinPlayServer, ServerError> {
+        let user_id = self
+            .account
+            .borrow()
+            .as_ref()
+            .map(|account| account.user_id.clone())
+            .ok_or_else(|| ServerError::Other("Not signed in.".into()))?;
+        Ok(JellyfinPlayServer::new(self.client.clone(), user_id))
+    }
+}
+
+#[async_trait::async_trait]
+impl PlayReportServer for SignedInPlayServer {
+    async fn send(&self, report: &PlayReport) -> Result<(), ServerError> {
+        self.server()?.send(report).await
+    }
+}
+
+#[async_trait::async_trait]
+impl PlayHistoryServer for SignedInPlayServer {
+    async fn mark_played(&self, track_id: &str, played_at_ms: i64) -> Result<(), ServerError> {
+        self.server()?.mark_played(track_id, played_at_ms).await
+    }
+}
+
+/// The saved playback settings, or their defaults.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PlaybackSettings {
+    volume: u8,
+    replay_gain: ReplayGain,
+}
+
+impl PlaybackSettings {
+    async fn load(store: &Store) -> Self {
+        Self {
+            volume: parse_volume(setting(store, VOLUME_KEY).await.as_deref()),
+            replay_gain: parse_replay_gain(setting(store, REPLAY_GAIN_KEY).await.as_deref()),
+        }
+    }
+}
+
+async fn setting(store: &Store, key: &str) -> Option<String> {
+    store.get_setting(key).await.unwrap_or_else(|error| {
+        tracing::warn!("couldn't read the {key} setting: {error}");
+        None
+    })
+}
+
+fn parse_volume(value: Option<&str>) -> u8 {
+    value
+        .and_then(|value| value.parse::<u8>().ok())
+        .map_or(PlaybackState::default().volume, |volume| volume.min(100))
+}
+
+fn parse_replay_gain(value: Option<&str>) -> ReplayGain {
+    match value {
+        Some("off") => ReplayGain::Off,
+        Some("track") => ReplayGain::Track,
+        _ => ReplayGain::Album,
+    }
+}
+
+/// Saves the volume whenever it settles on a new value, wherever the change came from.
+async fn persist_volume(store: Store, mut state: watch::Receiver<PlaybackState>) {
+    let mut saved = state.borrow_and_update().volume;
+    while state.changed().await.is_ok() {
+        if state.borrow_and_update().volume == saved {
+            continue;
+        }
+        tokio::time::sleep(VOLUME_SAVE_DELAY).await;
+        let volume = state.borrow_and_update().volume;
+        if let Err(error) = store.set_setting(VOLUME_KEY, &volume.to_string()).await {
+            tracing::warn!("couldn't save the volume: {error}");
+        }
+        saved = volume;
+    }
+}
+
+/// The song's cover file if one is cached on disk already; never fetches.
+fn cached_cover(covers: &CoverCache, track: &Track) -> Option<PathBuf> {
+    let (item, tag) = (track.image_item_id.as_deref()?, track.image_tag.as_deref()?);
+    [player_bar::COVER_SIZE, track_row::COVER_SIZE]
+        .into_iter()
+        .map(|size| covers.path(&CoverKey::new(item, tag, size)))
+        .find(|path| path.is_file())
 }
 
 fn hostname() -> String {
@@ -127,5 +308,84 @@ impl SessionServer for JellyfinSession {
     fn set_session(&self, base_url: &str, token: Option<String>) {
         self.0.set_base_url(base_url);
         self.0.set_token(token);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::{test_covers, test_store};
+    use crate::screen::songs::test_track;
+
+    fn client(token: Option<&str>) -> JellyfinClient {
+        let device = DeviceInfo {
+            name: "box".into(),
+            id: "dev".into(),
+            version: "0".into(),
+        };
+        JellyfinClient::new("http://server", device, token.map(Into::into))
+    }
+
+    #[test]
+    fn streams_carry_the_token_only_in_one_header() {
+        let locator = StreamLocator(client(Some("tok")));
+        let Some(Location::Stream { url, headers }) = locator.locate(&test_track("t1", "Song"))
+        else {
+            panic!("expected a stream");
+        };
+        assert_eq!(url, "http://server/Audio/t1/stream?static=true");
+        assert_eq!(headers, [("X-Emby-Token".to_string(), "tok".to_string())]);
+        assert!(!headers.iter().any(|(_, value)| value.contains(',')));
+    }
+
+    #[test]
+    fn nothing_plays_while_signed_out() {
+        let locator = StreamLocator(client(None));
+        assert!(locator.locate(&test_track("t1", "Song")).is_none());
+    }
+
+    #[test]
+    fn settings_fall_back_to_full_volume_and_album_gain() {
+        assert_eq!(parse_volume(None), 100);
+        assert_eq!(parse_volume(Some("35")), 35);
+        assert_eq!(parse_volume(Some("250")), 100);
+        assert_eq!(parse_volume(Some("loud")), 100);
+        assert_eq!(parse_replay_gain(None), ReplayGain::Album);
+        assert_eq!(parse_replay_gain(Some("off")), ReplayGain::Off);
+        assert_eq!(parse_replay_gain(Some("track")), ReplayGain::Track);
+    }
+
+    #[tokio::test]
+    async fn a_settled_volume_is_saved_and_loaded_back() {
+        let (store, _) = test_store().await;
+        let (tx, rx) = watch::channel(PlaybackState::default());
+        tokio::spawn(persist_volume(store.clone(), rx));
+        for volume in [80, 60, 45] {
+            tx.send_modify(|state| state.volume = volume);
+        }
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while store.get_setting(VOLUME_KEY).await.unwrap().as_deref() != Some("45") {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the volume was not saved"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(PlaybackSettings::load(&store).await.volume, 45);
+    }
+
+    #[test]
+    fn only_a_cover_already_on_disk_is_given() {
+        let (dir, covers) = test_covers();
+        let track = test_track("t1", "Song");
+        assert_eq!(cached_cover(&covers, &track), None);
+
+        let key = CoverKey::new("a1", "tag", track_row::COVER_SIZE);
+        std::fs::write(covers.path(&key), b"jpeg").unwrap();
+        assert_eq!(
+            cached_cover(&covers, &track),
+            Some(dir.path().join(key.file_name()))
+        );
     }
 }

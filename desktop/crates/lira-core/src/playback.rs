@@ -28,6 +28,8 @@ pub struct PlaybackState {
     pub position_ms: u64,
     pub duration_ms: Option<u64>,
     pub paused: bool,
+    /// Percent, 0 to 100.
+    pub volume: u8,
     /// Why playback stopped, in words for the user.
     pub error: Option<String>,
 }
@@ -39,6 +41,7 @@ impl Default for PlaybackState {
             position_ms: 0,
             duration_ms: None,
             paused: true,
+            volume: 100,
             error: None,
         }
     }
@@ -183,8 +186,8 @@ impl PlaybackHandle {
         let _ = self.commands.send(command);
     }
 
-    /// Saves the position, stops the backend and waits until every play report has been sent or kept for
-    /// later. Commands sent afterwards do nothing.
+    /// Saves the position, stops and releases the backend and waits until every play report has been sent or
+    /// kept for later. Commands sent afterwards do nothing.
     pub async fn shutdown(&self) {
         let (done, wait) = oneshot::channel();
         if self.commands.send(Command::Shutdown(done)).is_ok() {
@@ -223,6 +226,7 @@ pub struct PlaybackCoordinator {
     position_ms: u64,
     duration_ms: Option<u64>,
     paused: bool,
+    volume: u8,
     error: Option<String>,
     last_position_save_ms: i64,
     state: watch::Sender<PlaybackState>,
@@ -264,6 +268,7 @@ impl PlaybackCoordinator {
             position_ms: 0,
             duration_ms: None,
             paused: true,
+            volume: PlaybackState::default().volume,
             error: None,
             last_position_save_ms: 0,
             state,
@@ -315,7 +320,12 @@ impl PlaybackCoordinator {
         self.paused = true;
         self.publish();
         drop(commands);
-        self.reporter.close().await;
+        let PlaybackCoordinator {
+            backend, reporter, ..
+        } = self;
+        reporter.close().await;
+        // Releasing the backend can block (mpv joins its thread), so it happens off the runtime's workers.
+        let _ = tokio::task::spawn_blocking(move || drop(backend)).await;
         if let Some(done) = finished {
             let _ = done.send(());
         }
@@ -413,7 +423,10 @@ impl PlaybackCoordinator {
             Command::MoveUpcoming { from, to } => {
                 self.change_queue(|q, _| q.move_upcoming(from, to)).await
             }
-            Command::SetVolume(percent) => self.backend.set_volume(percent),
+            Command::SetVolume(percent) => {
+                self.volume = percent.min(100);
+                self.backend.set_volume(self.volume);
+            }
             Command::SetReplayGain(mode) => self.backend.set_replay_gain(mode),
             Command::Settled(done) | Command::Shutdown(done) => {
                 let _ = done.send(());
@@ -782,6 +795,7 @@ impl PlaybackCoordinator {
             position_ms: self.position_ms,
             duration_ms: self.duration_ms,
             paused: self.paused,
+            volume: self.volume,
             error: self.error.clone(),
         };
         self.state.send_if_modified(|state| {
@@ -789,6 +803,7 @@ impl PlaybackCoordinator {
                 || state.position_ms != next.position_ms
                 || state.duration_ms != next.duration_ms
                 || state.paused != next.paused
+                || state.volume != next.volume
                 || state.error != next.error;
             if changed {
                 *state = next;
@@ -848,9 +863,16 @@ mod tests {
         Stop,
         SetVolume(u8),
         SetReplayGain(ReplayGain),
+        Released,
     }
 
     struct RecordingBackend(Arc<Mutex<Vec<Call>>>);
+
+    impl Drop for RecordingBackend {
+        fn drop(&mut self) {
+            self.0.lock().unwrap().push(Call::Released);
+        }
+    }
 
     fn song(entry: (EntryToken, Location)) -> (EntryToken, String) {
         match entry.1 {
@@ -1488,6 +1510,7 @@ mod tests {
             h.take_calls(),
             [Call::SetVolume(40), Call::SetReplayGain(ReplayGain::Track)]
         );
+        assert_eq!(h.state().volume, 40);
     }
 
     #[tokio::test]
@@ -1590,7 +1613,7 @@ mod tests {
 
         h.handle.shutdown().await;
 
-        assert_eq!(h.take_calls(), [Call::Stop]);
+        assert_eq!(h.take_calls(), [Call::Stop, Call::Released]);
         assert_eq!(
             *h.reports.sent.lock().unwrap(),
             [

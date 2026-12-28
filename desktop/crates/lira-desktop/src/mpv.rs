@@ -1,6 +1,4 @@
 //! Audio playback through libmpv.
-// The app starts using this backend once playback is wired in.
-#![allow(dead_code)]
 
 use std::ffi::{CStr, CString, c_char, c_int};
 use std::os::unix::ffi::OsStringExt;

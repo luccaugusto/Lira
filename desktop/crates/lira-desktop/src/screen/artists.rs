@@ -55,8 +55,13 @@ impl Source for Artists {
         cover_key(artist)
     }
 
-    fn row<'a>(&self, artist: &'a Artist, cover: Option<&'a Handle>) -> Element<'a, Page> {
-        row(artist, cover)
+    fn row<'a>(
+        &self,
+        _index: usize,
+        artist: &'a Artist,
+        cover: Option<&'a Handle>,
+    ) -> Element<'a, Message> {
+        row(artist, cover).map(Message::Open)
     }
 }
 

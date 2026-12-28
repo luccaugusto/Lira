@@ -8,7 +8,8 @@ use lira_core::store::Store;
 use lira_core::store::library::AlbumDetail;
 
 use crate::covers::{CoverCache, CoverKey};
-use crate::library::{count_label, image_key, library_changes, muted};
+use crate::library::{PlayFrom, count_label, image_key, library_changes, muted};
+use crate::message::Playback;
 use crate::navigation::Page;
 use crate::services::Services;
 use crate::widget::cover::{self, Covers, cover};
@@ -24,6 +25,9 @@ pub enum Message {
     Loaded(u64, Result<Option<AlbumDetail>, String>),
     Cover(cover::Loaded),
     Open(Page),
+    Play(PlayFrom),
+    /// A change to what plays; the app handles it.
+    Playback(Playback),
 }
 
 enum Load {
@@ -87,7 +91,11 @@ impl AlbumPage {
                 self.covers.loaded(loaded);
                 Task::none()
             }
-            Message::Open(_) => Task::none(),
+            Message::Play(from) => match &self.load {
+                Load::Loaded(detail) => Task::done(Message::Playback(album_play(detail, from))),
+                _ => Task::none(),
+            },
+            Message::Open(_) | Message::Playback(_) => Task::none(),
         }
     }
 
@@ -119,7 +127,14 @@ impl AlbumPage {
             column![
                 text(&album.name).size(28),
                 artists,
-                text(facts).style(muted)
+                text(facts).style(muted),
+                row![
+                    button(text("Play")).on_press(Message::Play(PlayFrom::Start)),
+                    button(text("Shuffle"))
+                        .style(button::secondary)
+                        .on_press(Message::Play(PlayFrom::Shuffle)),
+                ]
+                .spacing(8),
             ]
             .spacing(6),
         ]
@@ -128,6 +143,8 @@ impl AlbumPage {
         let tracks = column(detail.tracks.iter().enumerate().map(|(index, track)| {
             track_row(track, true, None)
                 .number(display_number(track, index))
+                .on_press(Message::Play(PlayFrom::Item(index)))
+                .on_add_to_queue(Message::Playback(Playback::AddToQueue(vec![track.clone()])))
                 .into()
         }));
         scrollable(column![header, tracks].spacing(16).padding(16))
@@ -139,6 +156,25 @@ impl AlbumPage {
     pub fn subscription(&self, services: &Services) -> Subscription<Message> {
         library_changes(("album", self.account, self.key), &services.store)
             .map(|_| Message::Changed)
+    }
+}
+
+/// The album's songs from `from`, named after the album in "Next from".
+fn album_play(detail: &AlbumDetail, from: PlayFrom) -> Playback {
+    let tracks = detail.tracks.clone();
+    let source = detail.album.name.clone();
+    match from {
+        PlayFrom::Item(index) => Playback::Play {
+            tracks,
+            start: Some(index),
+            source,
+        },
+        PlayFrom::Start => Playback::Play {
+            tracks,
+            start: None,
+            source,
+        },
+        PlayFrom::Shuffle => Playback::Shuffle { tracks, source },
     }
 }
 
@@ -193,5 +229,29 @@ mod tests {
         assert_eq!(display_number(&track, 3), 4);
         track.track_number = Some(0);
         assert_eq!(display_number(&track, 1), 2);
+    }
+
+    #[test]
+    fn a_tap_plays_the_album_from_that_song() {
+        let detail = AlbumDetail {
+            album: crate::screen::albums::test_album("a1", "Album"),
+            artists: Vec::new(),
+            tracks: vec![test_track("t1", "One"), test_track("t2", "Two")],
+        };
+        assert_eq!(
+            album_play(&detail, PlayFrom::Item(1)),
+            Playback::Play {
+                tracks: detail.tracks.clone(),
+                start: Some(1),
+                source: "Album".into(),
+            }
+        );
+        assert_eq!(
+            album_play(&detail, PlayFrom::Shuffle),
+            Playback::Shuffle {
+                tracks: detail.tracks.clone(),
+                source: "Album".into(),
+            }
+        );
     }
 }

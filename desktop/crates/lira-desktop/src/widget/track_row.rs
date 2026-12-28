@@ -1,5 +1,8 @@
 //! One song in a list: cover or track number, title, artists, download state, favourite mark
 //! and duration. Greyed out and inert while it can't be played (offline and not downloaded).
+//! Right-clicking it opens its menu.
+
+mod context_menu;
 
 use iced::widget::image::Handle;
 use std::time::Duration;
@@ -17,6 +20,7 @@ const COVER: f32 = 40.0;
 /// Pixel size covers are fetched at: twice the shown size, for high-density screens.
 pub const COVER_SIZE: u32 = 2 * COVER as u32;
 const DISABLED_ALPHA: f32 = 0.38;
+const MENU_WIDTH: f32 = 180.0;
 
 /// Where a song's download stands, as the downloads table records it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +53,7 @@ pub struct TrackRow<'a, M> {
     leading: Leading<'a>,
     show_artist: bool,
     on_press: Option<M>,
+    on_add_to_queue: Option<M>,
 }
 
 pub fn track_row<M>(
@@ -63,6 +68,7 @@ pub fn track_row<M>(
         leading: Leading::Cover(None),
         show_artist: true,
         on_press: None,
+        on_add_to_queue: None,
     }
 }
 
@@ -89,6 +95,12 @@ impl<'a, M> TrackRow<'a, M> {
         self.on_press = Some(message);
         self
     }
+
+    /// Sent by "Add to queue" in the row's menu, if the song is playable.
+    pub fn on_add_to_queue(mut self, message: M) -> Self {
+        self.on_add_to_queue = Some(message);
+        self
+    }
 }
 
 impl<'a, M: Clone + 'a> From<TrackRow<'a, M>> for Element<'a, M> {
@@ -100,6 +112,7 @@ impl<'a, M: Clone + 'a> From<TrackRow<'a, M>> for Element<'a, M> {
             leading,
             show_artist,
             on_press,
+            on_add_to_queue,
         } = track_row;
         let alpha = if playable { 1.0 } else { DISABLED_ALPHA };
         let faded = move |base: fn(&Theme) -> Color| {
@@ -159,14 +172,31 @@ impl<'a, M: Clone + 'a> From<TrackRow<'a, M>> for Element<'a, M> {
             .spacing(12)
             .align_y(Alignment::Center);
 
-        button(content)
+        let row = button(content)
             .width(Fill)
             .height(HEIGHT)
             .padding([0, 12])
             .style(button::text)
-            .on_press_maybe(on_press.filter(|_| playable))
-            .into()
+            .on_press_maybe(on_press.filter(|_| playable));
+        match on_add_to_queue.filter(|_| playable) {
+            Some(add) => context_menu::context_menu(row, menu([("Add to queue", add)])),
+            None => row.into(),
+        }
     }
+}
+
+fn menu<'a, M: Clone + 'a>(items: impl IntoIterator<Item = (&'a str, M)>) -> Element<'a, M> {
+    let items = items.into_iter().map(|(label, message)| {
+        button(text(label))
+            .width(Fill)
+            .style(button::text)
+            .on_press(message)
+            .into()
+    });
+    container(column(items).width(MENU_WIDTH))
+        .padding(4)
+        .style(container::bordered_box)
+        .into()
 }
 
 /// `m:ss`, or `h:mm:ss` from an hour up.

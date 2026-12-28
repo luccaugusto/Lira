@@ -10,6 +10,7 @@ use lira_core::store::search::SearchResults;
 
 use crate::covers::{CoverCache, CoverKey};
 use crate::library::library_changes;
+use crate::message::Playback;
 use crate::navigation::Page;
 use crate::screen::{albums, artists};
 use crate::services::Services;
@@ -47,6 +48,10 @@ pub enum Message {
     Results(u64, Result<SearchResults, String>),
     Cover(cover::Loaded),
     Open(Page),
+    /// A tap on the found song `.0`.
+    Play(usize),
+    /// A change to what plays; the app handles it.
+    Playback(Playback),
 }
 
 pub struct Search {
@@ -115,7 +120,11 @@ impl Search {
                 self.covers.loaded(loaded);
                 Task::none()
             }
-            Message::Open(_) => Task::none(),
+            Message::Play(index) => match search_play(&self.results, index) {
+                Some(playback) => Task::done(Message::Playback(playback)),
+                None => Task::none(),
+            },
+            Message::Open(_) | Message::Playback(_) => Task::none(),
         }
     }
 
@@ -160,12 +169,18 @@ impl Search {
                     })));
         }
         if !results.tracks.is_empty() {
-            content = content
-                .push(text("Songs").size(20))
-                .push(column(results.tracks.iter().map(|track| {
+            content = content.push(text("Songs").size(20)).push(column(
+                results.tracks.iter().enumerate().map(|(index, track)| {
                     let handle = track_row::cover_key(track).and_then(|key| self.covers.get(&key));
-                    track_row(track, true, None).cover(handle).into()
-                })));
+                    track_row(track, true, None)
+                        .cover(handle)
+                        .on_press(Message::Play(index))
+                        .on_add_to_queue(Message::Playback(Playback::AddToQueue(vec![
+                            track.clone(),
+                        ])))
+                        .into()
+                }),
+            ));
         }
         scrollable(content).width(Fill).height(Fill).into()
     }
@@ -174,6 +189,15 @@ impl Search {
         library_changes(("search", self.account, self.key), &services.store)
             .map(|_| Message::Changed)
     }
+}
+
+/// A found song plays on its own.
+fn search_play(results: &SearchResults, index: usize) -> Option<Playback> {
+    Some(Playback::Play {
+        tracks: vec![results.tracks.get(index)?.clone()],
+        start: Some(0),
+        source: "Search".into(),
+    })
 }
 
 fn cover_keys(results: &SearchResults) -> Vec<CoverKey> {
@@ -253,6 +277,22 @@ mod tests {
         let _ = search.apply(Message::QueryChanged("  ".into()), &store, &covers);
         assert!(search.results.tracks.is_empty());
         assert!(!search.debounce.is_latest(pending));
+    }
+
+    #[test]
+    fn a_found_song_plays_alone() {
+        let mut results = SearchResults::default();
+        results.tracks.push(test_track("t1", "Come Together"));
+        results.tracks.push(test_track("t2", "Something"));
+        assert_eq!(
+            search_play(&results, 1),
+            Some(Playback::Play {
+                tracks: vec![test_track("t2", "Something")],
+                start: Some(0),
+                source: "Search".into(),
+            })
+        );
+        assert_eq!(search_play(&results, 2), None);
     }
 
     #[test]

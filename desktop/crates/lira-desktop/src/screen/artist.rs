@@ -8,6 +8,7 @@ use lira_core::store::library::ArtistDetail;
 
 use crate::covers::{CoverCache, CoverKey};
 use crate::library::{count_label, image_key, library_changes, muted};
+use crate::message::Playback;
 use crate::navigation::Page;
 use crate::screen::albums;
 use crate::services::Services;
@@ -26,6 +27,10 @@ pub enum Message {
     Loaded(u64, Result<Option<ArtistDetail>, String>),
     Cover(cover::Loaded),
     Open(Page),
+    /// A tap on the listed song `.0`.
+    Play(usize),
+    /// A change to what plays; the app handles it.
+    Playback(Playback),
 }
 
 enum Load {
@@ -89,7 +94,11 @@ impl ArtistPage {
                 self.covers.loaded(loaded);
                 Task::none()
             }
-            Message::Open(_) => Task::none(),
+            Message::Play(index) => match &self.load {
+                Load::Loaded(detail) => Task::done(Message::Playback(artist_play(detail, index))),
+                _ => Task::none(),
+            },
+            Message::Open(_) | Message::Playback(_) => Task::none(),
         }
     }
 
@@ -132,12 +141,20 @@ impl ArtistPage {
             } else {
                 "Songs".to_string()
             };
-            content = content
-                .push(text(title).size(20))
-                .push(column(songs.iter().map(|track| {
-                    let handle = track_row::cover_key(track).and_then(|key| self.covers.get(&key));
-                    track_row(track, true, None).cover(handle).into()
-                })));
+            content =
+                content
+                    .push(text(title).size(20))
+                    .push(column(songs.iter().enumerate().map(|(index, track)| {
+                        let handle =
+                            track_row::cover_key(track).and_then(|key| self.covers.get(&key));
+                        track_row(track, true, None)
+                            .cover(handle)
+                            .on_press(Message::Play(index))
+                            .on_add_to_queue(Message::Playback(Playback::AddToQueue(vec![
+                                track.clone(),
+                            ])))
+                            .into()
+                    })));
         }
         scrollable(content).width(Fill).height(Fill).into()
     }
@@ -150,6 +167,15 @@ impl ArtistPage {
 
 fn shown_tracks(detail: &ArtistDetail) -> &[Track] {
     &detail.tracks[..detail.tracks.len().min(MAX_SONGS)]
+}
+
+/// Every song of the artist, from the tapped one, named after the artist in "Next from".
+fn artist_play(detail: &ArtistDetail, index: usize) -> Playback {
+    Playback::Play {
+        tracks: detail.tracks.clone(),
+        start: Some(index),
+        source: detail.artist.name.clone(),
+    }
 }
 
 fn header_cover(detail: &ArtistDetail) -> Option<CoverKey> {
@@ -206,6 +232,22 @@ mod tests {
                 .map(|i| test_track(&format!("t{i}"), "Song"))
                 .collect(),
         }
+    }
+
+    #[test]
+    fn a_tap_plays_all_the_artists_songs_from_it() {
+        let detail = detail(MAX_SONGS + 5);
+        let Playback::Play {
+            tracks,
+            start,
+            source,
+        } = artist_play(&detail, 3)
+        else {
+            panic!("expected a play");
+        };
+        assert_eq!(tracks.len(), MAX_SONGS + 5);
+        assert_eq!(start, Some(3));
+        assert_eq!(source, "Radiohead");
     }
 
     #[test]

@@ -30,6 +30,11 @@
 //! if that entry is gone. A row's request to open a page is intercepted here before routing.
 //! Only the top entry subscribes; one that comes back to the top reloads itself and scrolls
 //! back to where it was.
+//!
+//! **Playback.** Screens, the player bar, the queue panel and keys ask for changes to what
+//! plays with a [`Playback`] value; screens put it in their own message, which the app
+//! intercepts like a page request. The app alone sends them to the `PlaybackHandle`, and
+//! follows its state through [`watch`].
 
 use std::hash::{Hash, Hasher};
 use std::time::Duration;
@@ -38,19 +43,25 @@ use iced::futures::Stream;
 use iced::widget::{
     Id, button, center, column, container, operation, progress_bar, row, rule, text, text_input,
 };
-use iced::{Element, Fill, Subscription, Task, Theme, keyboard};
+use iced::{Element, Fill, Subscription, Task, Theme, keyboard, window};
 use lira_core::model::{Account, AccountId};
+use lira_core::playback::PlaybackState;
 use lira_core::sync::SyncStatus;
 use tokio::sync::watch as tokio_watch;
 
 use crate::content::{self, Content};
-use crate::message::Message;
+use crate::message::{Message, Playback};
 use crate::navigation::{Navigation, Page};
+use crate::player_bar::{self, PlayerBar};
+use crate::queue_panel::{self, QueuePanel};
 use crate::screen::{account, search, signin};
 use crate::services::Services;
 use crate::syncing;
 
 const SEARCH_ID: &str = "search";
+/// The longest quitting waits for playback to shut down (saving the position, sending the last
+/// play reports and closing mpv).
+const QUIT_WAIT: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
@@ -97,6 +108,11 @@ pub struct App {
     notice: Option<String>,
     sync: SyncStatus,
     sync_error: Option<String>,
+    playback: PlaybackState,
+    player: PlayerBar,
+    queue_panel: QueuePanel,
+    queue_open: bool,
+    quitting: bool,
 }
 
 enum State {
@@ -188,12 +204,17 @@ impl App {
             Message::Restored(result.map_err(|e| e.to_string()))
         });
         let app = Self {
-            services,
             theme: crate::theme::theme(dark),
             state: State::Starting,
-            notice: None,
+            notice: services.playback_error.clone(),
             sync: SyncStatus::Idle,
             sync_error: None,
+            playback: PlaybackState::default(),
+            player: PlayerBar::default(),
+            queue_panel: QueuePanel::default(),
+            queue_open: false,
+            quitting: false,
+            services,
         };
         (app, restore)
     }
@@ -273,9 +294,73 @@ impl App {
                     shell.open(page.clone());
                     return Task::none();
                 }
+                if let Some(playback) = message.playback() {
+                    self.play(playback.clone());
+                    return Task::none();
+                }
                 self.route(id, message)
             }
-            Message::Quit => iced::exit(),
+            Message::Quit => {
+                if std::mem::replace(&mut self.quitting, true) {
+                    return Task::none();
+                }
+                match self.services.playback.clone() {
+                    Some(handle) => Task::perform(
+                        async move {
+                            if tokio::time::timeout(QUIT_WAIT, handle.shutdown())
+                                .await
+                                .is_err()
+                            {
+                                tracing::warn!("playback didn't shut down in time");
+                            }
+                        },
+                        |()| Message::Exit,
+                    ),
+                    None => iced::exit(),
+                }
+            }
+            Message::Exit => iced::exit(),
+            Message::Playback(playback) => {
+                self.play(playback);
+                Task::none()
+            }
+            Message::PlaybackChanged(state) => {
+                self.playback = state;
+                self.player
+                    .changed(&self.playback, &self.services.covers)
+                    .map(Message::Player)
+            }
+            Message::Player(player_bar::Message::OpenAlbum(id)) => {
+                if let State::SignedIn(shell) = &mut self.state {
+                    shell.open(Page::Album(id));
+                }
+                Task::none()
+            }
+            Message::Player(player_bar::Message::ToggleQueue) => {
+                self.queue_open = !self.queue_open;
+                Task::none()
+            }
+            Message::Player(message) => {
+                if let Some(playback) = self.player.update(message) {
+                    self.play(playback);
+                }
+                Task::none()
+            }
+            Message::Queue(message) => {
+                let from_key = matches!(
+                    message,
+                    queue_panel::Message::RemoveSelected
+                        | queue_panel::Message::MoveSelectedUp
+                        | queue_panel::Message::MoveSelectedDown
+                );
+                if from_key && !self.queue_open {
+                    return Task::none();
+                }
+                if let Some(playback) = self.queue_panel.update(message, &self.playback.queue) {
+                    self.play(playback);
+                }
+                Task::none()
+            }
             Message::DismissNotice => {
                 self.notice = None;
                 Task::none()
@@ -302,6 +387,12 @@ impl App {
                     .map(Message::Account),
                 _ => Task::none(),
             },
+        }
+    }
+
+    fn play(&self, playback: Playback) {
+        if let Some(handle) = &self.services.playback {
+            playback.send(handle);
         }
     }
 
@@ -346,7 +437,21 @@ impl App {
         let content = match &self.state {
             State::Starting => center(text("Lira").size(28)).into(),
             State::SignedOut(screen) => screen.view().map(Message::SignIn),
-            State::SignedIn(shell) => shell_view(shell, &self.sync),
+            State::SignedIn(shell) => {
+                let mut middle = row![shell_view(shell, &self.sync)];
+                if self.queue_open {
+                    middle = middle
+                        .push(rule::vertical(1))
+                        .push(self.queue_panel.view(&self.playback).map(Message::Queue));
+                }
+                column![
+                    container(middle).height(Fill),
+                    self.player
+                        .view(&self.playback, self.queue_open)
+                        .map(Message::Player),
+                ]
+                .into()
+            }
         };
         let mut banners = column![];
         if let Some(notice) = &self.notice {
@@ -363,13 +468,37 @@ impl App {
             let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
                 return None;
             };
+            use keyboard::key::Named;
             match key.as_ref() {
                 keyboard::Key::Character("q") if modifiers.command() => Some(Message::Quit),
                 keyboard::Key::Character("f") if modifiers.command() => Some(Message::FocusSearch),
-                keyboard::Key::Named(keyboard::key::Named::F5) => Some(Message::SyncNow),
+                keyboard::Key::Named(Named::F5) => Some(Message::SyncNow),
+                keyboard::Key::Named(Named::Space) if modifiers.is_empty() => {
+                    Some(Message::Playback(Playback::TogglePlayPause))
+                }
+                keyboard::Key::Named(Named::ArrowRight) if modifiers.command() => {
+                    Some(Message::Playback(Playback::Next))
+                }
+                keyboard::Key::Named(Named::ArrowLeft) if modifiers.command() => {
+                    Some(Message::Playback(Playback::Previous))
+                }
+                keyboard::Key::Named(Named::Delete) if modifiers.is_empty() => {
+                    Some(Message::Queue(queue_panel::Message::RemoveSelected))
+                }
+                keyboard::Key::Named(Named::ArrowUp) if modifiers.alt() => {
+                    Some(Message::Queue(queue_panel::Message::MoveSelectedUp))
+                }
+                keyboard::Key::Named(Named::ArrowDown) if modifiers.alt() => {
+                    Some(Message::Queue(queue_panel::Message::MoveSelectedDown))
+                }
                 _ => None,
             }
         });
+        let close = window::close_requests().map(|_| Message::Quit);
+        let playback = match &self.services.playback {
+            Some(handle) => watch("playback", handle.state()).map(Message::PlaybackChanged),
+            None => Subscription::none(),
+        };
         // Not before the restore finishes, so the initial "nobody" cannot flash the sign-in.
         let account = match self.state {
             State::Starting => Subscription::none(),
@@ -394,7 +523,7 @@ impl App {
             ]),
             _ => Subscription::none(),
         };
-        Subscription::batch([keys, account, shell])
+        Subscription::batch([keys, close, playback, account, shell])
     }
 }
 

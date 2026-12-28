@@ -60,10 +60,11 @@ impl Source for Playlists {
 
     fn row<'a>(
         &self,
+        _index: usize,
         summary: &'a PlaylistSummary,
         cover: Option<&'a Handle>,
-    ) -> Element<'a, Page> {
-        row(summary, cover)
+    ) -> Element<'a, Message> {
+        row(summary, cover).map(Message::Open)
     }
 }
 

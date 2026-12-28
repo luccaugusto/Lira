@@ -6,6 +6,7 @@ use lira_core::model::AccountId;
 
 use crate::app::Section;
 use crate::library::LibraryList;
+use crate::message::Playback;
 use crate::navigation::Page;
 use crate::screen::{
     album, albums, artist, artists, favourites, home, playlist, playlists, search, songs,
@@ -58,6 +59,21 @@ impl Message {
             | Message::Artist(artist::Message::Open(page))
             | Message::Playlist(List::Open(page)) => Some(page),
             Message::Favourites(message) => message.opened(),
+            _ => None,
+        }
+    }
+
+    /// The change to what plays a screen asked for; the app makes it instead of routing the
+    /// message.
+    pub fn playback(&self) -> Option<&Playback> {
+        use crate::library::Message as List;
+        match self {
+            Message::Songs(List::Playback(playback))
+            | Message::Playlist(List::Playback(playback))
+            | Message::Search(search::Message::Playback(playback))
+            | Message::Album(album::Message::Playback(playback))
+            | Message::Artist(artist::Message::Playback(playback)) => Some(playback),
+            Message::Favourites(message) => message.playback(),
             _ => None,
         }
     }

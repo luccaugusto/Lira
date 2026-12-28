@@ -19,6 +19,7 @@ use lira_core::store::{Store, StoreError, Topic};
 
 use crate::app::throttled_watch;
 use crate::covers::{CoverCache, CoverKey};
+use crate::message::Playback;
 use crate::navigation::Page;
 use crate::services::Services;
 use crate::widget::cover::{self, Covers, cover};
@@ -65,7 +66,32 @@ pub trait Source: Clone + Send + Sync + 'static {
         limit: i64,
     ) -> BoxFuture<'static, Result<Vec<Self::Item>, StoreError>>;
     fn cover(&self, item: &Self::Item) -> Option<CoverKey>;
-    fn row<'a>(&self, item: &'a Self::Item, cover: Option<&'a Handle>) -> Element<'a, Page>;
+    /// The row of `item`, the list's item number `index`.
+    fn row<'a>(
+        &self,
+        index: usize,
+        item: &'a Self::Item,
+        cover: Option<&'a Handle>,
+    ) -> Element<'a, Message<Self::Item>>;
+    /// What playing the list from `from` plays, read from the database; `None` for lists that
+    /// don't play.
+    fn play(
+        &self,
+        _store: Store,
+        _account: AccountId,
+        _from: PlayFrom,
+    ) -> Option<BoxFuture<'static, Result<Playback, StoreError>>> {
+        None
+    }
+}
+
+/// Where a song list starts playing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayFrom {
+    /// The song a row shows, by its number in the list.
+    Item(usize),
+    Start,
+    Shuffle,
 }
 
 #[derive(Debug, Clone)]
@@ -79,6 +105,10 @@ pub enum Message<T> {
     Cover(cover::Loaded),
     /// A row asked for a page; the app handles it.
     Open(Page),
+    Play(PlayFrom),
+    PlayFailed(String),
+    /// A change to what plays; the app handles it.
+    Playback(Playback),
 }
 
 pub struct LibraryList<S: Source> {
@@ -166,7 +196,18 @@ impl<S: Source> LibraryList<S> {
                 self.covers.loaded(loaded);
                 Task::none()
             }
-            Message::Open(_) => Task::none(),
+            Message::Play(from) => match self.source.play(store.clone(), self.account, from) {
+                Some(songs) => Task::perform(songs, |result| match result {
+                    Ok(playback) => Message::Playback(playback),
+                    Err(error) => Message::PlayFailed(error.to_string()),
+                }),
+                None => Task::none(),
+            },
+            Message::PlayFailed(error) => {
+                self.error = Some(error);
+                Task::none()
+            }
+            Message::Open(_) | Message::Playback(_) => Task::none(),
         }
     }
 
@@ -200,12 +241,12 @@ impl<S: Source> LibraryList<S> {
         }
         let list = virtual_list(
             &self.pages,
-            |_, item| {
+            |index, item| {
                 let handle = self
                     .source
                     .cover(item)
                     .and_then(|key| self.covers.get(&key));
-                self.source.row(item, handle).map(Message::Open)
+                self.source.row(index, item, handle)
             },
             Message::Scrolled,
         )
