@@ -389,9 +389,15 @@ mod tests {
         });
         tokio::time::sleep(Duration::from_millis(5)).await;
         load.abort();
-        tokio::time::sleep(Duration::from_millis(60)).await;
+        let path = cache.path(&key("a"));
+        for _ in 0..200 {
+            if path.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
 
-        assert_eq!(std::fs::read(cache.path(&key("a"))).unwrap(), b"cover of a");
+        assert_eq!(std::fs::read(&path).unwrap(), b"cover of a");
         cache.load(key("a")).await;
         assert_eq!(source.calls.load(Ordering::SeqCst), 1);
     }
