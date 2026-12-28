@@ -1,5 +1,6 @@
 mod app;
 mod covers;
+mod demo;
 mod message;
 mod mpris;
 mod mpv;
@@ -19,6 +20,9 @@ use crate::secrets::Secrets;
 use crate::services::Services;
 
 fn main() -> anyhow::Result<()> {
+    if std::env::args().any(|arg| arg == "--demo-list") {
+        return Ok(demo::run()?);
+    }
     let dirs = directories::ProjectDirs::from("dev", "lira", "lira")
         .context("no home directory to keep Lira's data in")?;
     let data_dir = dirs.data_dir().to_path_buf();

@@ -2493,6 +2493,7 @@ dependencies = [
  "keyring",
  "lira-core",
  "lira-jellyfin",
+ "lru 0.19.2",
  "mpris-server",
  "serde_json",
  "tempfile",
