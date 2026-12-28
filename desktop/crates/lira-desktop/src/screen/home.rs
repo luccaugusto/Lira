@@ -138,7 +138,7 @@ fn shelf<'a>(
     cells: impl Iterator<Item = Element<'a, Page>>,
 ) -> Element<'a, Message> {
     let cells: Element<'a, Page> = scrollable(row(cells).spacing(16).padding([0, 0]))
-        .direction(Direction::Horizontal(Scrollbar::new()))
+        .direction(Direction::Horizontal(Scrollbar::new().spacing(6)))
         .into();
     column![text(title).size(20), cells.map(Message::Open)]
         .spacing(8)

@@ -2,7 +2,9 @@
 //! and duration. Greyed out and inert while it can't be played (offline and not downloaded).
 
 use iced::widget::image::Handle;
-use iced::widget::{button, column, container, row, text};
+use std::time::Duration;
+
+use iced::widget::{button, column, container, row, text, tooltip};
 use iced::{Alignment, Color, Element, Fill, Theme};
 use lira_core::model::Track;
 
@@ -148,7 +150,12 @@ impl<'a, M: Clone + 'a> From<TrackRow<'a, M>> for Element<'a, M> {
             trailing = trailing.push(text(format_duration(duration)).size(13).style(faded(muted)));
         }
 
-        let content = row![leading, container(names).width(Fill).clip(true), trailing]
+        let names = full_text_on_hover(
+            container(names).width(Fill).clip(true),
+            show_artist.then_some(track.artist_names.as_str()),
+            &track.name,
+        );
+        let content = row![leading, names, trailing]
             .spacing(12)
             .align_y(Alignment::Center);
 
@@ -171,6 +178,24 @@ pub fn format_duration(ms: i64) -> String {
     } else {
         format!("{minutes}:{seconds:02}")
     }
+}
+
+/// Shows the untruncated `title` and `subtitle` in a tooltip while `content` is hovered, for
+/// names cut off at their cell's edge.
+pub fn full_text_on_hover<'a, M: 'a>(
+    content: impl Into<Element<'a, M>>,
+    subtitle: Option<&str>,
+    title: &str,
+) -> Element<'a, M> {
+    let mut lines = column![text(title.to_owned()).size(14)].spacing(2);
+    if let Some(subtitle) = subtitle.filter(|s| !s.is_empty()) {
+        lines = lines.push(text(subtitle.to_owned()).size(12));
+    }
+    tooltip(content, lines, tooltip::Position::Bottom)
+        .padding(8)
+        .delay(Duration::from_millis(500))
+        .style(container::bordered_box)
+        .into()
 }
 
 #[cfg(test)]

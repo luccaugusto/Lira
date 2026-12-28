@@ -259,7 +259,14 @@ pub fn media_row<'a>(
     subtitle: Option<String>,
     page: Page,
 ) -> Element<'a, Page> {
-    let mut names = column![text(title).wrapping(text::Wrapping::None)].spacing(2);
+    let tip = track_row::full_text_on_hover(
+        container(text(title).wrapping(text::Wrapping::None))
+            .width(Fill)
+            .clip(true),
+        subtitle.as_deref(),
+        title,
+    );
+    let mut names = column![tip].spacing(2);
     if let Some(subtitle) = subtitle {
         names = names.push(
             text(subtitle)
@@ -291,20 +298,24 @@ pub fn media_cell<'a>(
     subtitle: Option<String>,
     page: Page,
 ) -> Element<'a, Page> {
-    let mut content = column![
-        cover(handle, CELL_COVER, 1.0),
-        text(title).size(14).wrapping(text::Wrapping::None),
-    ]
-    .spacing(4)
-    .width(CELL_COVER);
+    let clipped = |line| container(line).width(CELL_COVER).clip(true);
+    let mut names =
+        column![clipped(text(title).size(14).wrapping(text::Wrapping::None))].spacing(4);
+    let tip_subtitle = subtitle.clone();
     if let Some(subtitle) = subtitle {
-        content = content.push(
+        names = names.push(clipped(
             text(subtitle)
                 .size(12)
                 .wrapping(text::Wrapping::None)
                 .style(muted),
-        );
+        ));
     }
+    let content = column![
+        cover(handle, CELL_COVER, 1.0),
+        track_row::full_text_on_hover(names, tip_subtitle.as_deref(), title),
+    ]
+    .spacing(4)
+    .width(CELL_COVER);
     button(content)
         .padding(0)
         .style(button::text)
