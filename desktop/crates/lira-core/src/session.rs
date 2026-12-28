@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::future::BoxFuture;
-use tokio::sync::watch;
+use tokio::sync::{Mutex as AsyncMutex, watch};
 
 use crate::model::{Account, AccountId, AccountKind, Session};
 use crate::platform::SecretStore;
@@ -59,6 +59,8 @@ pub struct SessionManager {
     server: Arc<dyn SessionServer>,
     account: watch::Sender<Option<Account>>,
     hooks: Mutex<Vec<SignOutHook>>,
+    /// Held by every call that changes the signed-in account, so they never interleave.
+    changing: AsyncMutex<()>,
 }
 
 impl SessionManager {
@@ -73,6 +75,7 @@ impl SessionManager {
             server,
             account: watch::channel(None).0,
             hooks: Mutex::new(Vec::new()),
+            changing: AsyncMutex::new(()),
         }
     }
 
@@ -112,6 +115,7 @@ impl SessionManager {
 
     /// Records a sign-in that just succeeded on the server.
     pub async fn signed_in(&self, session: &Session, token: &str) -> Result<Account, SessionError> {
+        let _changing = self.changing.lock().await;
         let id = self
             .store
             .upsert_account(AccountKind::Jellyfin, session)
@@ -142,15 +146,18 @@ impl SessionManager {
     }
 
     /// Ends the session on the server when it can be reached, and deletes the account's local
-    /// data either way.
+    /// data either way. The account is signed out even when removing local data fails; the
+    /// error is returned afterwards.
     pub async fn sign_out(&self) -> Result<(), SessionError> {
+        let _changing = self.changing.lock().await;
         let Some(account) = self.current() else {
             return Ok(());
         };
         let _ = tokio::time::timeout(SIGN_OUT_TIMEOUT, self.server.sign_out()).await;
         self.server.set_session(&account.server_url, None);
+        let removed = self.remove_local(account.id).await;
         self.account.send_replace(None);
-        self.remove_local(account.id).await
+        removed
     }
 
     /// Moves the signed-in account to the address `input` when the same server answers there,
@@ -166,6 +173,11 @@ impl SessionManager {
                 return Ok(ServerMove::DifferentServer);
             }
             AddressLookup::Found { url, .. } => url,
+        };
+        let _changing = self.changing.lock().await;
+        let account = match self.current() {
+            Some(current) if current.id == account.id => current,
+            _ => return Ok(ServerMove::NotFound),
         };
         self.store.update_server_url(account.id, &url).await?;
         let token = self.load_secret(account.id).await?;
@@ -190,31 +202,31 @@ impl SessionManager {
         blocking(move || secrets.load(id)).await
     }
 
-    /// Deletes everything the account keeps on this machine.
+    /// Deletes everything the account keeps on this machine, going on past failures and
+    /// returning the first. The token goes first so a failure later on cannot leave a session
+    /// that `restore` would bring back.
     async fn remove_local(&self, id: AccountId) -> Result<(), SessionError> {
+        let secrets = self.secrets.clone();
+        let cleared = blocking(move || secrets.clear(id)).await;
         let hooks = self.hooks.lock().unwrap().clone();
         for hook in hooks {
             hook(id).await;
         }
-        self.store.delete_account(id).await?;
-        self.store
-            .call(|c| {
-                c.execute("DELETE FROM settings WHERE key = ?1", [ACCOUNT_KEY])
-                    .map(|_| ())
-            })
-            .await?;
-        let secrets = self.secrets.clone();
-        blocking(move || secrets.clear(id)).await
+        let deleted = async {
+            self.store.delete_account(id).await?;
+            self.store.delete_setting(ACCOUNT_KEY).await
+        }
+        .await;
+        cleared.and(deleted.map_err(SessionError::from))
     }
 }
 
-/// Runs a secret store call on the blocking pool.
 async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
 ) -> Result<T, SessionError> {
     tokio::task::spawn_blocking(f)
         .await
-        .map_err(|e| SessionError::Store(StoreError::Task(e)))?
+        .map_err(|e| SessionError::Secret(e.into()))?
         .map_err(SessionError::Secret)
 }
 
@@ -222,27 +234,35 @@ async fn blocking<T: Send + 'static>(
 mod tests {
     use super::*;
     use std::collections::HashMap;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     #[derive(Default)]
-    struct FakeSecrets(Mutex<HashMap<AccountId, String>>);
+    struct FakeSecrets {
+        tokens: Mutex<HashMap<AccountId, String>>,
+        fail_clear: AtomicBool,
+    }
 
     impl SecretStore for FakeSecrets {
         fn load(&self, account: AccountId) -> anyhow::Result<Option<String>> {
-            Ok(self.0.lock().unwrap().get(&account).cloned())
+            Ok(self.tokens.lock().unwrap().get(&account).cloned())
         }
         fn save(&self, account: AccountId, token: &str) -> anyhow::Result<()> {
-            self.0.lock().unwrap().insert(account, token.into());
+            self.tokens.lock().unwrap().insert(account, token.into());
             Ok(())
         }
         fn clear(&self, account: AccountId) -> anyhow::Result<()> {
-            self.0.lock().unwrap().remove(&account);
+            if self.fail_clear.load(Ordering::SeqCst) {
+                anyhow::bail!("keyring locked");
+            }
+            self.tokens.lock().unwrap().remove(&account);
             Ok(())
         }
     }
 
     struct FakeServer {
         lookup: Mutex<AddressLookup>,
+        /// When set, `find_server` signals the first and waits on the second before answering.
+        gate: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
         sign_outs: AtomicUsize,
         session: Mutex<Option<(String, Option<String>)>>,
     }
@@ -251,6 +271,7 @@ mod tests {
         fn new() -> Self {
             Self {
                 lookup: Mutex::new(AddressLookup::NotFound),
+                gate: Mutex::new(None),
                 sign_outs: AtomicUsize::new(0),
                 session: Mutex::new(None),
             }
@@ -260,6 +281,11 @@ mod tests {
     #[async_trait::async_trait]
     impl SessionServer for FakeServer {
         async fn find_server(&self, _input: &str) -> AddressLookup {
+            let gate = self.gate.lock().unwrap().clone();
+            if let Some((started, release)) = gate {
+                started.notify_one();
+                release.notified().await;
+            }
             self.lookup.lock().unwrap().clone()
         }
         async fn sign_out(&self) {
@@ -386,6 +412,69 @@ mod tests {
         assert_eq!(f.secrets.load(account.id).unwrap(), None);
         assert_eq!(*f.manager.account().borrow(), None);
         assert_eq!(f.manager.restore().await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn sign_out_with_a_failing_secret_store_still_signs_out_for_good() {
+        let f = fixture();
+        let account = f.manager.signed_in(&session(), "tok").await.unwrap();
+        f.secrets.fail_clear.store(true, Ordering::SeqCst);
+
+        let result = f.manager.sign_out().await;
+
+        assert!(matches!(result, Err(SessionError::Secret(_))), "{result:?}");
+        assert_eq!(*f.manager.account().borrow(), None);
+        assert!(f.store.account(account.id).await.unwrap().is_none());
+        let next_launch = fixture_with(f.store.clone(), f.secrets.clone());
+        assert_eq!(next_launch.manager.restore().await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn sign_out_with_a_failing_delete_still_signs_out_for_good() {
+        let f = fixture();
+        let account = f.manager.signed_in(&session(), "tok").await.unwrap();
+        f.store
+            .call(|c| {
+                c.execute_batch(
+                    "CREATE TRIGGER keep BEFORE DELETE ON accounts
+                     BEGIN SELECT RAISE(ABORT, 'locked'); END;",
+                )
+            })
+            .await
+            .unwrap();
+
+        let result = f.manager.sign_out().await;
+
+        assert!(matches!(result, Err(SessionError::Store(_))), "{result:?}");
+        assert_eq!(*f.manager.account().borrow(), None);
+        assert_eq!(f.secrets.load(account.id).unwrap(), None);
+        let next_launch = fixture_with(f.store.clone(), f.secrets.clone());
+        assert_eq!(next_launch.manager.restore().await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn move_finishing_after_sign_out_does_not_sign_back_in() {
+        let f = fixture();
+        f.manager.signed_in(&session(), "tok").await.unwrap();
+        *f.server.lookup.lock().unwrap() = AddressLookup::Found {
+            server_id: "srv".into(),
+            url: "https://new".into(),
+        };
+        let lookup_started = Arc::new(tokio::sync::Notify::new());
+        let release_lookup = Arc::new(tokio::sync::Notify::new());
+        *f.server.gate.lock().unwrap() = Some((lookup_started.clone(), release_lookup.clone()));
+
+        let manager = Arc::new(f.manager);
+        let moving = tokio::spawn({
+            let manager = manager.clone();
+            async move { manager.move_server("new").await }
+        });
+        lookup_started.notified().await;
+        manager.sign_out().await.unwrap();
+        release_lookup.notify_one();
+
+        assert_eq!(moving.await.unwrap().unwrap(), ServerMove::NotFound);
+        assert_eq!(manager.current(), None);
     }
 
     #[tokio::test]

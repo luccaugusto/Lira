@@ -116,7 +116,7 @@ async fn password_sign_in_returns_session_and_token() {
     let SignInResult::Success(session, token) = result else {
         panic!("expected success, got {result:?}");
     };
-    assert_eq!(token, "tok-xyz");
+    assert_eq!(token.expose(), "tok-xyz");
     assert_eq!(session.user_name, "lucca");
     assert_eq!(session.user_id, "0a1b2c3d4e5f60718293a4b5c6d7e8f9");
     assert_eq!(session.server_url, server.url);
@@ -174,8 +174,104 @@ async fn quick_connect_waits_then_authenticates() {
     let QuickConnectState::Done(SignInResult::Success(session, token)) = &states[1] else {
         panic!("expected success, got {:?}", states[1]);
     };
-    assert_eq!(token, "tok-xyz");
+    assert_eq!(token.expose(), "tok-xyz");
     assert_eq!(session.user_name, "lucca");
+}
+
+async fn mount_initiate(mock: &MockServer) {
+    Mock::given(method("POST"))
+        .and(path("/QuickConnect/Initiate"))
+        .respond_with(json(QC_WAITING))
+        .mount(mock)
+        .await;
+}
+
+#[tokio::test]
+async fn quick_connect_keeps_polling_through_server_errors() {
+    let mock = MockServer::start().await;
+    mount_initiate(&mock).await;
+    Mock::given(method("GET"))
+        .and(path("/QuickConnect/Connect"))
+        .respond_with(ResponseTemplate::new(503))
+        .up_to_n_times(4)
+        .with_priority(1)
+        .mount(&mock)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/QuickConnect/Connect"))
+        .respond_with(json(QC_APPROVED))
+        .with_priority(2)
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/Users/AuthenticateWithQuickConnect"))
+        .respond_with(json(AUTH_RESULT))
+        .mount(&mock)
+        .await;
+
+    let states: Vec<_> = client(None)
+        .quick_connect(&server_info(&mock))
+        .collect()
+        .await;
+
+    assert!(
+        matches!(
+            states.last(),
+            Some(QuickConnectState::Done(SignInResult::Success(..)))
+        ),
+        "{states:?}"
+    );
+}
+
+#[tokio::test]
+async fn quick_connect_gives_up_after_five_failed_polls() {
+    let mock = MockServer::start().await;
+    mount_initiate(&mock).await;
+    Mock::given(method("GET"))
+        .and(path("/QuickConnect/Connect"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(5)
+        .mount(&mock)
+        .await;
+
+    let states: Vec<_> = client(None)
+        .quick_connect(&server_info(&mock))
+        .collect()
+        .await;
+
+    assert_eq!(
+        states.last(),
+        Some(&QuickConnectState::Done(SignInResult::Failed(
+            "The server answered with HTTP 500.".into()
+        )))
+    );
+}
+
+#[tokio::test]
+async fn quick_connect_reports_an_expired_code() {
+    for status in [404, 401] {
+        let mock = MockServer::start().await;
+        mount_initiate(&mock).await;
+        Mock::given(method("GET"))
+            .and(path("/QuickConnect/Connect"))
+            .respond_with(ResponseTemplate::new(status))
+            .expect(1)
+            .mount(&mock)
+            .await;
+
+        let states: Vec<_> = client(None)
+            .quick_connect(&server_info(&mock))
+            .collect()
+            .await;
+
+        assert_eq!(
+            states.last(),
+            Some(&QuickConnectState::Done(SignInResult::Failed(
+                "The Quick Connect code expired. Start Quick Connect again.".into()
+            ))),
+            "HTTP {status}"
+        );
+    }
 }
 
 #[tokio::test]

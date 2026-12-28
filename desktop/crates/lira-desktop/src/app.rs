@@ -18,6 +18,11 @@
 //! and re-run their queries on each value. App-wide switches (signed in or out) follow the
 //! session's watch channel rather than screen return values, so a screen only has to call the
 //! service.
+//!
+//! **Outcomes after a switch.** A screen task can finish after the app has left that screen
+//! (signing out ends the shell before the sign-out task reports). The app matches such
+//! messages before routing by state and shows failures in [`App`]'s notice, which stays on
+//! top of every state until dismissed.
 
 use std::hash::{Hash, Hasher};
 
@@ -72,6 +77,7 @@ pub struct App {
     services: Services,
     theme: Theme,
     state: State,
+    notice: Option<String>,
 }
 
 enum State {
@@ -108,6 +114,7 @@ impl App {
             services,
             theme: crate::theme::theme(dark),
             state: State::Starting,
+            notice: None,
         };
         (app, restore)
     }
@@ -139,6 +146,19 @@ impl App {
                 Task::none()
             }
             Message::Quit => iced::exit(),
+            Message::DismissNotice => {
+                self.notice = None;
+                Task::none()
+            }
+            Message::Account(account::Message::SignedOut(result)) => {
+                if let Err(error) = result {
+                    tracing::error!("couldn't remove the account's local data: {error}");
+                    self.notice = Some(format!(
+                        "Signed out, but some of this account's data couldn't be removed: {error}"
+                    ));
+                }
+                Task::none()
+            }
             Message::SignIn(message) => match &mut self.state {
                 State::SignedOut(screen) => {
                     screen.update(message, &self.services).map(Message::SignIn)
@@ -169,11 +189,26 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        match &self.state {
+        let content = match &self.state {
             State::Starting => center(text("Lira").size(28)).into(),
             State::SignedOut(screen) => screen.view().map(Message::SignIn),
             State::SignedIn(shell) => shell_view(shell),
-        }
+        };
+        let Some(notice) = &self.notice else {
+            return content;
+        };
+        let banner = container(
+            row![
+                text(notice).style(text::danger).width(Fill),
+                button(text("Dismiss"))
+                    .on_press(Message::DismissNotice)
+                    .style(button::text),
+            ]
+            .spacing(8)
+            .padding(8),
+        )
+        .style(container::bordered_box);
+        column![banner, content].into()
     }
 
     pub fn subscription(&self) -> Subscription<Message> {

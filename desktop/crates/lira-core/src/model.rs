@@ -30,6 +30,28 @@ impl std::str::FromStr for AccountKind {
     }
 }
 
+/// A password, token or Quick Connect secret. Debug output never shows it; serializes as the
+/// bare string.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Secret(String);
+
+impl Secret {
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("[redacted]")
+    }
+}
+
 /// A signed-in account's identity on its server, without the access token.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
@@ -183,5 +205,16 @@ mod tests {
             assert_eq!(kind.as_str().parse(), Ok(kind));
         }
         assert_eq!("other".parse::<AccountKind>(), Err(()));
+    }
+
+    #[test]
+    fn secret_is_redacted_in_debug_but_serialized_plainly() {
+        let secret = Secret::new("hunter2");
+        assert_eq!(format!("{secret:?}"), "[redacted]");
+        assert_eq!(serde_json::to_string(&secret).unwrap(), "\"hunter2\"");
+        assert_eq!(
+            serde_json::from_str::<Secret>("\"hunter2\"").unwrap(),
+            secret
+        );
     }
 }

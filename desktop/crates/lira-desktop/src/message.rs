@@ -10,6 +10,7 @@ pub enum Message {
     AccountChanged(Option<Account>),
     Navigate(Section),
     Quit,
+    DismissNotice,
     SignIn(signin::Message),
     Account(account::Message),
 }

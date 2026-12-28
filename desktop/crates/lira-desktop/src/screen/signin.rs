@@ -3,6 +3,7 @@
 use iced::task::Handle;
 use iced::widget::{button, center, column, container, row, text, text_input};
 use iced::{Element, Task};
+use lira_core::model::Secret;
 use lira_jellyfin::connect::{QuickConnectState, ServerInfo, ServerLookup, SignInResult};
 
 use crate::services::Services;
@@ -21,7 +22,7 @@ enum Step {
         server: ServerInfo,
         quick_connect: bool,
         user: String,
-        password: String,
+        password: Secret,
     },
     QuickConnect {
         server: ServerInfo,
@@ -37,7 +38,7 @@ pub enum Message {
     FindServer,
     Looked(ServerLookup, bool),
     UserChanged(String),
-    PasswordChanged(String),
+    PasswordChanged(Secret),
     SignIn,
     SignedIn(SignInResult),
     StartQuickConnect,
@@ -89,7 +90,7 @@ impl SignIn {
                             server,
                             quick_connect,
                             user: String::new(),
-                            password: String::new(),
+                            password: Secret::default(),
                         };
                     }
                     ServerLookup::InvalidAddress => {
@@ -131,7 +132,11 @@ impl SignIn {
                 self.start();
                 let client = services.client.clone();
                 Task::perform(
-                    async move { client.sign_in(&server, user.trim(), &password).await },
+                    async move {
+                        client
+                            .sign_in(&server, user.trim(), password.expose())
+                            .await
+                    },
                     Message::SignedIn,
                 )
             }
@@ -170,7 +175,7 @@ impl SignIn {
                 SignInResult::Success(session, token) => {
                     let manager = services.session.clone();
                     Task::perform(
-                        async move { manager.signed_in(&session, &token).await },
+                        async move { manager.signed_in(&session, token.expose()).await },
                         |saved| Message::Saved(saved.map(|_| ()).map_err(|e| e.to_string())),
                     )
                 }
@@ -205,7 +210,7 @@ impl SignIn {
                         server,
                         quick_connect: true,
                         user: String::new(),
-                        password: String::new(),
+                        password: Secret::default(),
                     },
                     Step::Credentials { server, .. } => Step::Address { input: server.url },
                     address => address,
@@ -229,7 +234,7 @@ impl SignIn {
                 server: server.clone(),
                 quick_connect: true,
                 user: String::new(),
-                password: String::new(),
+                password: Secret::default(),
             };
         }
     }
@@ -277,9 +282,11 @@ impl SignIn {
                         .on_input_maybe(idle.then_some(Message::UserChanged))
                         .on_submit_maybe(idle.then_some(Message::SignIn))
                         .padding(8),
-                    text_input("Password", password)
+                    text_input("Password", password.expose())
                         .secure(true)
-                        .on_input_maybe(idle.then_some(Message::PasswordChanged))
+                        .on_input_maybe(
+                            idle.then_some(|value| Message::PasswordChanged(Secret::new(value))),
+                        )
                         .on_submit_maybe(idle.then_some(Message::SignIn))
                         .padding(8),
                     actions,

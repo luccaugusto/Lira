@@ -34,7 +34,10 @@ pub fn server_address_candidates(input: &str) -> Vec<String> {
     let port_part = if port.is_empty() {
         String::new()
     } else {
-        format!(":{port}")
+        match port.parse::<u16>() {
+            Ok(0) | Err(_) => return Vec::new(),
+            Ok(port) => format!(":{port}"),
+        }
     };
     if !scheme.is_empty() {
         vec![format!("{scheme}://{host}{port_part}{path}")]
@@ -117,5 +120,20 @@ mod tests {
         for input in ["", "   ", "my server", "ftp://example.com", "https://"] {
             assert!(server_address_candidates(input).is_empty(), "{input:?}");
         }
+    }
+
+    #[test]
+    fn port_out_of_range_gives_no_candidates() {
+        for input in [
+            "example.com:99999",
+            "http://example.com:0",
+            "example.com:65536",
+        ] {
+            assert!(server_address_candidates(input).is_empty(), "{input:?}");
+        }
+        assert_eq!(
+            server_address_candidates("http://example.com:65535"),
+            strs(&["http://example.com:65535"])
+        );
     }
 }

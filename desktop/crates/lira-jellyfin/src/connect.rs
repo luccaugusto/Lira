@@ -7,7 +7,7 @@ use crate::dto::{
 };
 use futures::Stream;
 use lira_core::address::server_address_candidates;
-use lira_core::model::Session;
+use lira_core::model::{Secret, Session};
 use reqwest::{Method, Response, StatusCode};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,7 +26,7 @@ pub enum ServerLookup {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignInResult {
-    Success(Session, String),
+    Success(Session, Secret),
     InvalidCredentials,
     Unreachable,
     Failed(String),
@@ -136,21 +136,20 @@ impl JellyfinClient {
                         }
                     }
                     Step::Poll(mut state) => {
+                        let mut failures = 0;
                         while !state.authenticated {
                             tokio::time::sleep(client.quick_connect_interval()).await;
-                            let sent = client
-                                .request_to(
-                                    &server.url,
-                                    Method::GET,
-                                    &format!("/QuickConnect/Connect?secret={}", state.secret),
-                                )
-                                .send()
-                                .await;
-                            match parse_json::<QuickConnectResult>(sent).await {
-                                Ok(next) => state = next,
-                                Err(failure) => {
+                            match client.poll_quick_connect(&server, &state.secret).await {
+                                Poll::Next(next) => {
+                                    failures = 0;
+                                    state = next;
+                                }
+                                Poll::Retry(_) if failures + 1 < MAX_POLL_FAILURES => {
+                                    failures += 1;
+                                }
+                                Poll::Retry(failure) | Poll::Stop(failure) => {
                                     return Some((
-                                        QuickConnectState::Done(*failure),
+                                        QuickConnectState::Done(failure),
                                         Step::Finished,
                                     ));
                                 }
@@ -175,9 +174,59 @@ impl JellyfinClient {
         })
     }
 
+    async fn poll_quick_connect(&self, server: &ServerInfo, secret: &Secret) -> Poll {
+        let sent = self
+            .request_to(
+                &server.url,
+                Method::GET,
+                &format!("/QuickConnect/Connect?secret={}", secret.expose()),
+            )
+            .send()
+            .await;
+        let response = match sent {
+            Ok(response) => response,
+            Err(error) => return Poll::retry_if_unreachable(transport_failure(error)),
+        };
+        let status = response.status();
+        if status == StatusCode::NOT_FOUND || status == StatusCode::UNAUTHORIZED {
+            return Poll::Stop(SignInResult::Failed(CODE_EXPIRED.to_string()));
+        }
+        if status.is_server_error() {
+            return Poll::Retry(status_failure(status));
+        }
+        if !status.is_success() {
+            return Poll::Stop(status_failure(status));
+        }
+        match response.json().await {
+            Ok(next) => Poll::Next(next),
+            Err(error) => Poll::retry_if_unreachable(transport_failure(error)),
+        }
+    }
+
     /// Ends the server-side session. Failures are ignored.
     pub async fn sign_out(&self) {
         let _ = self.request(Method::POST, "/Sessions/Logout").send().await;
+    }
+}
+
+/// Consecutive failed Quick Connect polls after which the flow gives up.
+const MAX_POLL_FAILURES: u32 = 5;
+const CODE_EXPIRED: &str = "The Quick Connect code expired. Start Quick Connect again.";
+
+enum Poll {
+    Next(QuickConnectResult),
+    /// A failure that may pass, such as a dropped connection or a server error.
+    Retry(SignInResult),
+    Stop(SignInResult),
+}
+
+impl Poll {
+    fn retry_if_unreachable(failure: SignInResult) -> Self {
+        if failure == SignInResult::Unreachable {
+            Poll::Retry(failure)
+        } else {
+            Poll::Stop(failure)
+        }
     }
 }
 
@@ -235,6 +284,6 @@ async fn finish_sign_in(
             user_id,
             user_name: user.name.unwrap_or_default(),
         },
-        token,
+        Secret::new(token),
     )
 }

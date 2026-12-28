@@ -25,6 +25,7 @@ pub enum Message {
     Move,
     Moved(Result<ServerMove, String>),
     SignOut,
+    /// Arrives after the app has left the shell, so the app handles it.
     SignedOut(Result<(), String>),
 }
 
@@ -81,13 +82,7 @@ impl AccountScreen {
                     Message::SignedOut(result.map_err(|e| e.to_string()))
                 })
             }
-            // On success the app leaves the shell when the session's account changes.
-            Message::SignedOut(Ok(())) => Task::none(),
-            Message::SignedOut(Err(error)) => {
-                self.busy = false;
-                self.status = Some(Status::Error(error));
-                Task::none()
-            }
+            Message::SignedOut(_) => Task::none(),
         }
     }
 

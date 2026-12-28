@@ -31,6 +31,17 @@ impl Store {
         Ok(())
     }
 
+    pub async fn delete_setting(&self, key: &str) -> Result<(), StoreError> {
+        let key = key.to_owned();
+        self.call(move |conn| {
+            conn.execute("DELETE FROM settings WHERE key = ?1", [&key])
+                .map(|_| ())
+        })
+        .await?;
+        self.bump(Topic::Settings);
+        Ok(())
+    }
+
     /// Stable per-installation id; generated and stored on first call.
     pub async fn device_id(&self) -> Result<String, StoreError> {
         self.call(|conn| {
