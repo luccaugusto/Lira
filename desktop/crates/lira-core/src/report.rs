@@ -112,6 +112,8 @@ pub struct PlayReporter {
     tracker: PlayReportTracker,
     started: Instant,
     account: watch::Receiver<Option<Account>>,
+    /// The account the reported play started under; its later reports stay with it after a switch.
+    play_account: Option<AccountId>,
     clock: Arc<dyn Clock>,
     outbox: mpsc::UnboundedSender<Outgoing>,
     worker: JoinHandle<()>,
@@ -147,6 +149,7 @@ impl PlayReporter {
             tracker: PlayReportTracker::default(),
             started: Instant::now(),
             account,
+            play_account: None,
             clock,
             outbox,
             worker,
@@ -179,15 +182,24 @@ impl PlayReporter {
         let _ = self.worker.await;
     }
 
-    fn post(&self, reports: Vec<PlayReport>) {
+    fn post(&mut self, reports: Vec<PlayReport>) {
         if reports.is_empty() {
             return;
         }
-        let Some(account) = self.account.borrow().as_ref().map(|a| a.id) else {
-            return;
-        };
+        let signed_in = self.account.borrow().as_ref().map(|a| a.id);
         let at_ms = self.clock.now_ms();
         for report in reports {
+            let account = match report {
+                PlayReport::Started { .. } => {
+                    self.play_account = signed_in;
+                    signed_in
+                }
+                PlayReport::Progress { .. } => self.play_account.or(signed_in),
+                PlayReport::Stopped { .. } => self.play_account.take().or(signed_in),
+            };
+            let Some(account) = account else {
+                continue;
+            };
             let _ = self.outbox.send(Outgoing {
                 report,
                 account,
@@ -466,6 +478,24 @@ pub(crate) mod tests {
         reporter.close().await;
 
         assert_eq!(f.sent(), []);
+        assert_eq!(pending_ids(&f.store, f.account.id).await, ["a"]);
+        assert!(pending_ids(&f.store, other_id).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_play_stopped_after_an_account_switch_stays_with_the_account_it_started_under() {
+        let f = Fixture::new().await;
+        f.online.send_replace(false);
+        let other_id = add_account(&f.store, "other").await;
+        let other = f.store.account(other_id).await.unwrap().unwrap();
+
+        let mut reporter = f.reporter();
+        reporter.update(Some("a"), 0, Some(SONG_MS), false);
+        reporter.update(Some("a"), 95_000, Some(SONG_MS), false);
+        f.signed_in.send_replace(Some(other));
+        reporter.update(None, 0, None, true);
+        reporter.close().await;
+
         assert_eq!(pending_ids(&f.store, f.account.id).await, ["a"]);
         assert!(pending_ids(&f.store, other_id).await.is_empty());
     }

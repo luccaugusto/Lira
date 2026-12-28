@@ -78,6 +78,7 @@ enum Command {
     SetVolume(u8),
     SetReplayGain(ReplayGain),
     Settled(oneshot::Sender<()>),
+    Shutdown(oneshot::Sender<()>),
 }
 
 /// Drives playback; cheap to clone. Commands are handled in the order they are sent.
@@ -182,6 +183,15 @@ impl PlaybackHandle {
         let _ = self.commands.send(command);
     }
 
+    /// Saves the position, stops the backend and waits until every play report has been sent or kept for
+    /// later. Commands sent afterwards do nothing.
+    pub async fn shutdown(&self) {
+        let (done, wait) = oneshot::channel();
+        if self.commands.send(Command::Shutdown(done)).is_ok() {
+            let _ = wait.await;
+        }
+    }
+
     /// Resolves once every command sent before it, and every backend event sent before it, has been handled.
     pub async fn settled(&self) {
         let (done, wait) = oneshot::channel();
@@ -274,6 +284,7 @@ impl PlaybackCoordinator {
         self.publish();
         let mut account_open = true;
         let mut events_open = true;
+        let mut finished = None;
         loop {
             // Biased: an event or account change sent before a command is handled before it.
             tokio::select! {
@@ -287,6 +298,10 @@ impl PlaybackCoordinator {
                     None => events_open = false,
                 },
                 command = commands.recv() => match command {
+                    Some(Command::Shutdown(done)) => {
+                        finished = Some(done);
+                        break;
+                    }
                     Some(command) => self.on_command(command).await,
                     None => break,
                 },
@@ -297,7 +312,13 @@ impl PlaybackCoordinator {
             self.save_position().await;
         }
         self.unload();
+        self.paused = true;
+        self.publish();
+        drop(commands);
         self.reporter.close().await;
+        if let Some(done) = finished {
+            let _ = done.send(());
+        }
     }
 
     async fn on_command(&mut self, command: Command) {
@@ -362,7 +383,7 @@ impl PlaybackCoordinator {
                 }
             }
             Command::Next => {
-                let Some(uid) = self.queue.next_where(|t| self.locatable(t)).map(|e| e.uid) else {
+                let Some(uid) = self.following().map(|e| e.uid) else {
                     return;
                 };
                 self.go_to(uid).await;
@@ -394,7 +415,7 @@ impl PlaybackCoordinator {
             }
             Command::SetVolume(percent) => self.backend.set_volume(percent),
             Command::SetReplayGain(mode) => self.backend.set_replay_gain(mode),
-            Command::Settled(done) => {
+            Command::Settled(done) | Command::Shutdown(done) => {
                 let _ = done.send(());
             }
         }
@@ -436,7 +457,7 @@ impl PlaybackCoordinator {
                 }
                 self.reporter.ended(position_ms as i64);
                 self.forget_backend();
-                let next = self.queue.next_where(|t| self.locatable(t)).map(|e| e.uid);
+                let next = self.following().map(|e| e.uid);
                 match next {
                     Some(uid) => {
                         self.queue = Arc::new(self.queue.move_to(uid));
@@ -501,6 +522,9 @@ impl PlaybackCoordinator {
         let account = self.account_rx.borrow_and_update().as_ref().map(|a| a.id);
         if account == self.account {
             return;
+        }
+        if self.loaded.is_some() {
+            self.save_position().await;
         }
         self.unload();
         self.queue = Arc::default();
@@ -622,9 +646,19 @@ impl PlaybackCoordinator {
         let entry = if self.queue.repeat == RepeatMode::One {
             current
         } else {
-            self.queue.next_where(|t| self.locatable(t))?
+            self.following()?
         };
         Some((entry.uid, self.locator.locate(&entry.item)?))
+    }
+
+    /// The first playable entry after the current one. Repeating all, that is the current one again when nothing
+    /// else can play.
+    fn following(&self) -> Option<&QueueEntry<Track>> {
+        self.queue.next_where(|t| self.locatable(t)).or_else(|| {
+            self.queue
+                .current()
+                .filter(|e| self.queue.repeat == RepeatMode::All && self.locatable(&e.item))
+        })
     }
 
     fn previous_uid(&self) -> Option<i64> {
@@ -793,7 +827,7 @@ mod tests {
     use super::*;
     use crate::clock::FakeClock;
     use crate::history::PlayHistory;
-    use crate::history::tests::{FakePlayHistoryServer, add_account};
+    use crate::history::tests::{FakePlayHistoryServer, add_account, pending_ids};
     use crate::model::PlayReport;
     use crate::report::tests::FakePlayReportServer;
     use std::collections::HashSet;
@@ -901,6 +935,9 @@ mod tests {
         events: mpsc::UnboundedSender<BackendEvent>,
         reports: Arc<FakePlayReportServer>,
         clock: Arc<FakeClock>,
+        account: watch::Sender<Option<Account>>,
+        online: watch::Sender<bool>,
+        store: Store,
     }
 
     async fn new_store() -> (Store, Account) {
@@ -924,19 +961,21 @@ mod tests {
             let (events, events_rx) = mpsc::unbounded_channel();
             let reports = Arc::new(FakePlayReportServer::default());
             let clock = Arc::new(FakeClock::new(0));
-            let account = watch::channel(Some(account)).1;
+            let account_tx = watch::channel(Some(account)).0;
+            let online = watch::channel(true).0;
+            let account = account_tx.subscribe();
             let reporter = PlayReporter::spawn(
                 reports.clone(),
                 PlayHistory::new(store.clone(), Arc::new(FakePlayHistoryServer::default())),
                 account.clone(),
-                watch::channel(true).1,
+                online.subscribe(),
                 clock.clone(),
             );
             let deps = CoordinatorDeps {
                 locator: Arc::new(FakeLocator {
                     unplayable: unplayable.iter().map(|s| s.to_string()).collect(),
                 }),
-                store,
+                store: store.clone(),
                 reporter,
                 clock: clock.clone(),
                 account,
@@ -950,6 +989,9 @@ mod tests {
                 events,
                 reports,
                 clock,
+                account: account_tx,
+                online,
+                store,
             }
         }
 
@@ -1446,5 +1488,131 @@ mod tests {
             h.take_calls(),
             [Call::SetVolume(40), Call::SetReplayGain(ReplayGain::Track)]
         );
+    }
+
+    #[tokio::test]
+    async fn repeat_all_with_one_song_preloads_it_again() {
+        let h = Harness::new().await;
+        h.handle.play(vec![track("s0")], Some(0), "Single");
+        h.handle.settled().await;
+        assert_eq!(songs(&h.take_calls()), ["load s0 next -"]);
+
+        h.handle.cycle_repeat();
+        h.handle.settled().await;
+
+        assert_eq!(songs(&h.take_calls()), ["next s0"]);
+    }
+
+    #[tokio::test]
+    async fn repeat_all_with_one_song_starts_it_again_when_it_ends() {
+        let h = Harness::new().await;
+        h.handle.play(vec![track("s0")], Some(0), "Single");
+        h.handle.settled().await;
+        let calls = h.take_calls();
+        let [Call::Load { current, .. }] = calls.as_slice() else {
+            panic!("expected one load, got {calls:?}");
+        };
+        h.handle.cycle_repeat();
+        h.handle.settled().await;
+        h.take_calls();
+        // The backend ended without taking the preload.
+        h.send(BackendEvent::Ended {
+            token: current.0,
+            position_ms: 200_000,
+        })
+        .await;
+
+        assert_eq!(songs(&h.take_calls()), ["load s0 next s0"]);
+        assert!(!h.state().paused);
+    }
+
+    #[tokio::test]
+    async fn a_play_stopped_by_an_account_switch_is_kept_for_the_account_that_played_it() {
+        let h = Harness::new().await;
+        let old_account = h.account.borrow().as_ref().unwrap().id;
+        let other_id = add_account(&h.store, "other").await;
+        let other = h.store.account(other_id).await.unwrap().unwrap();
+        let (token, _) = h.play_album(0).await;
+        h.send(BackendEvent::Position {
+            token,
+            position_ms: 0,
+            duration_ms: Some(200_000),
+        })
+        .await;
+        h.send(BackendEvent::Position {
+            token,
+            position_ms: 190_000,
+            duration_ms: Some(200_000),
+        })
+        .await;
+        h.online.send_replace(false);
+
+        h.account.send_replace(Some(other));
+        h.handle.settled().await;
+        h.handle.shutdown().await;
+
+        assert_eq!(pending_ids(&h.store, old_account).await, ["s0"]);
+        assert!(pending_ids(&h.store, other_id).await.is_empty());
+        assert_eq!(h.current(), None);
+    }
+
+    #[tokio::test]
+    async fn an_account_switch_saves_the_old_accounts_position() {
+        let (store, account) = new_store().await;
+        let h = Harness::with(store.clone(), account.clone(), &[]).await;
+        let (token, _) = h.play_album(0).await;
+        h.send(BackendEvent::Position {
+            token,
+            position_ms: 3_000,
+            duration_ms: Some(200_000),
+        })
+        .await;
+
+        h.account.send_replace(None);
+        h.handle.settled().await;
+
+        let saved = store.saved_queue(account.id).await.unwrap().unwrap();
+        assert_eq!(saved.position_ms, 3_000);
+        assert_eq!(h.take_calls(), [Call::Stop]);
+    }
+
+    #[tokio::test]
+    async fn shutdown_saves_stops_and_sends_every_report_then_ignores_commands() {
+        let (store, account) = new_store().await;
+        let h = Harness::with(store.clone(), account.clone(), &[]).await;
+        let (token, _) = h.play_album(0).await;
+        h.send(BackendEvent::Position {
+            token,
+            position_ms: 7_000,
+            duration_ms: Some(200_000),
+        })
+        .await;
+
+        h.handle.shutdown().await;
+
+        assert_eq!(h.take_calls(), [Call::Stop]);
+        assert_eq!(
+            *h.reports.sent.lock().unwrap(),
+            [
+                PlayReport::Started {
+                    track_id: "s0".into(),
+                    position_ms: 7_000,
+                    is_paused: false
+                },
+                PlayReport::Stopped {
+                    track_id: "s0".into(),
+                    position_ms: 7_000,
+                    duration_ms: Some(200_000)
+                },
+            ]
+        );
+        let saved = store.saved_queue(account.id).await.unwrap().unwrap();
+        assert_eq!(saved.position_ms, 7_000);
+        assert!(h.state().paused);
+
+        h.handle.play(album(), Some(1), "Album");
+        h.handle.settled().await;
+        h.handle.shutdown().await;
+        assert_eq!(h.take_calls(), []);
     }
 }
