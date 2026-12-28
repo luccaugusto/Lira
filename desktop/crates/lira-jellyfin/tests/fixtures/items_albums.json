@@ -1,0 +1,4 @@
+{"Items":[
+{"Id":"a1","Name":"Album One","Type":"MusicAlbum","SortName":"album one","AlbumArtist":"Band","AlbumArtists":[{"Name":"Band","Id":"ar1"},{"Name":"Guest","Id":"ar2"},{"Name":"Band","Id":"ar1"}],"ProductionYear":1999,"ImageTags":{"Primary":"atag"},"UserData":{"IsFavorite":true},"DateCreated":"2020-01-02T03:04:05Z"},
+{"Id":"a2","Name":"Split","Type":"MusicAlbum","AlbumArtists":[{"Name":"X","Id":"ar3"},{"Name":"Y","Id":"ar4"}]}
+],"TotalRecordCount":2}

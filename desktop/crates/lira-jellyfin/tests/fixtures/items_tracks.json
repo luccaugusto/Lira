@@ -1,0 +1,5 @@
+{"Items":[
+{"Id":"t1","Name":"Own Cover","Type":"Audio","MediaType":"Audio","SortName":"own cover","Album":"Album One","AlbumId":"a1","AlbumArtist":"Band","Artists":["Band","Guest"],"ParentIndexNumber":1,"IndexNumber":3,"RunTimeTicks":2450000000,"ImageTags":{"Primary":"owntag"},"AlbumPrimaryImageTag":"albumtag","UserData":{"IsFavorite":true},"DateCreated":"2024-03-05T10:20:30.1234567Z"},
+{"Id":"t2","Name":"Album Cover","Type":"Audio","MediaType":"Audio","Album":"Album One","AlbumId":"a1","AlbumArtist":"Band","Artists":[],"ImageTags":{},"AlbumPrimaryImageTag":"albumtag","UserData":{"IsFavorite":false},"DateCreated":"2024-03-05T10:20:30.5"},
+{"Id":"t3","Name":"No Cover","Type":"Audio","MediaType":"Audio"}
+],"TotalRecordCount":42,"StartIndex":0}

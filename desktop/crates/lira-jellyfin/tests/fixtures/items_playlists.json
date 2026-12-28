@@ -1,0 +1,5 @@
+{"Items":[
+{"Id":"p1","Name":"Road Trip","Type":"Playlist","MediaType":"Audio","SortName":"road trip","ImageTags":{"Primary":"ptag"}},
+{"Id":"p2","Name":"Movie Night","Type":"Playlist","MediaType":"Video","ImageTags":{}},
+{"Id":"p3","Name":"Mixed","Type":"Playlist","MediaType":"Unknown"}
+],"TotalRecordCount":3,"StartIndex":0}
