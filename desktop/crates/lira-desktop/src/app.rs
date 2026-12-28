@@ -375,7 +375,8 @@ impl App {
                     entry
                         .content
                         .subscription(&self.services)
-                        .map(move |message| Message::Content(id, message))
+                        .with(id)
+                        .map(|(id, message)| Message::Content(id, message))
                 },
             ]),
             _ => Subscription::none(),
