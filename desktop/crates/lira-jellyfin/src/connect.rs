@@ -103,7 +103,10 @@ impl JellyfinClient {
     }
 
     /// Starts Quick Connect and polls until the code is approved, then signs in.
-    pub fn quick_connect(&self, server: &ServerInfo) -> impl Stream<Item = QuickConnectState> {
+    pub fn quick_connect(
+        &self,
+        server: &ServerInfo,
+    ) -> impl Stream<Item = QuickConnectState> + use<> {
         enum Step {
             Start,
             Poll(QuickConnectResult),
