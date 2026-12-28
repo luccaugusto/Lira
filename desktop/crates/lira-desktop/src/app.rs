@@ -28,10 +28,13 @@
 //! and pages opened from rows above it. Each entry has an id, and its messages travel as
 //! `Message::Content(id, …)`, so a late answer reaches the entry it was asked by, or nothing
 //! if that entry is gone. A row's request to open a page is intercepted here before routing.
-//! Only the top entry subscribes; one that comes back to the top reloads itself.
+//! Only the top entry subscribes; one that comes back to the top reloads itself and scrolls
+//! back to where it was.
 
 use std::hash::{Hash, Hasher};
+use std::time::Duration;
 
+use iced::futures::Stream;
 use iced::widget::{
     Id, button, center, column, container, operation, progress_bar, row, rule, text, text_input,
 };
@@ -155,14 +158,13 @@ impl Shell {
         self.nav.push(entry);
     }
 
-    /// The search field changed: shows the search results, or leaves them when it is cleared.
+    /// The search field changed: shows the search results, or leaves them and every page
+    /// opened from them when it is cleared.
     fn search_input(&mut self, input: String) -> Option<(u64, content::Message)> {
         self.search = input.clone();
         let searching = self.nav.any(|entry| entry.content.is_search());
         if input.trim().is_empty() {
-            if self.nav.current().content.is_search() {
-                self.nav.back();
-            }
+            self.nav.back_past(|entry| entry.content.is_search());
         } else if searching {
             while !self.nav.current().content.is_search() && self.nav.back() {}
         } else {
@@ -223,21 +225,32 @@ impl App {
                 Task::none()
             }
             Message::Back => {
-                if let State::SignedIn(shell) = &mut self.state {
-                    shell.nav.back();
-                    if !shell.nav.any(|entry| entry.content.is_search()) {
-                        shell.search.clear();
-                    }
+                let State::SignedIn(shell) = &mut self.state else {
+                    return Task::none();
+                };
+                shell.nav.back();
+                if !shell.nav.any(|entry| entry.content.is_search()) {
+                    shell.search.clear();
                 }
-                Task::none()
+                shell.nav.current().content.restore_scroll()
             }
-            Message::SearchInput(input) => match &mut self.state {
-                State::SignedIn(shell) => match shell.search_input(input) {
+            Message::SearchInput(input) => {
+                let State::SignedIn(shell) = &mut self.state else {
+                    return Task::none();
+                };
+                let before = shell.nav.current().id;
+                let routed = shell.search_input(input);
+                let restore = if shell.nav.current().id == before {
+                    Task::none()
+                } else {
+                    shell.nav.current().content.restore_scroll()
+                };
+                let routed = match routed {
                     Some((id, message)) => self.route(id, message),
                     None => Task::none(),
-                },
-                _ => Task::none(),
-            },
+                };
+                Task::batch([restore, routed])
+            }
             Message::FocusSearch => match self.state {
                 State::SignedIn(_) => operation::focus(Id::new(SEARCH_ID)),
                 _ => Task::none(),
@@ -497,4 +510,73 @@ where
             Some((value, (rx, false)))
         })
     })
+}
+
+/// Like [`watch`], but after the current value it emits at most once per `interval`. A change
+/// inside an interval is emitted when the interval ends, so the latest value always arrives.
+pub fn throttled_watch<I, T>(
+    id: I,
+    rx: tokio_watch::Receiver<T>,
+    interval: Duration,
+) -> Subscription<T>
+where
+    I: Hash + 'static,
+    T: Clone + Send + Sync + 'static,
+{
+    struct Watched<I, T> {
+        id: I,
+        rx: tokio_watch::Receiver<T>,
+        interval: Duration,
+    }
+
+    impl<I: Hash, T> Hash for Watched<I, T> {
+        fn hash<H: Hasher>(&self, state: &mut H) {
+            self.id.hash(state);
+        }
+    }
+
+    Subscription::run_with(Watched { id, rx, interval }, |watched| {
+        throttle(watched.rx.clone(), watched.interval)
+    })
+}
+
+fn throttle<T: Clone>(rx: tokio_watch::Receiver<T>, interval: Duration) -> impl Stream<Item = T> {
+    use tokio::time::{Instant, sleep_until};
+    futures::stream::unfold((rx, None::<Instant>), move |(mut rx, last)| async move {
+        if let Some(last) = last {
+            rx.changed().await.ok()?;
+            sleep_until(last + interval).await;
+        }
+        let value = rx.borrow_and_update().clone();
+        Some((value, (rx, Some(Instant::now()))))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use futures::StreamExt;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn throttled_changes_arrive_once_per_interval_with_the_latest_value() {
+        const INTERVAL: Duration = Duration::from_millis(300);
+        let (tx, rx) = tokio_watch::channel(0);
+        let mut changes = std::pin::pin!(throttle(rx, INTERVAL));
+
+        let start = Instant::now();
+        assert_eq!(changes.next().await, Some(0));
+        tx.send_replace(1);
+        tx.send_replace(2);
+        assert_eq!(changes.next().await, Some(2));
+        assert!(start.elapsed() >= INTERVAL);
+
+        tokio::time::sleep(INTERVAL).await;
+        let idle = Instant::now();
+        tx.send_replace(3);
+        assert_eq!(changes.next().await, Some(3));
+        assert!(idle.elapsed() < INTERVAL);
+    }
 }

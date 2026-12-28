@@ -795,7 +795,8 @@ mod tests {
     #[tokio::test]
     async fn weekly_check_keeps_items_the_id_list_missed() {
         let f = fixture().await;
-        f.source.with(|s| s.tracks.extend([track("t1"), track("t2")]));
+        f.source
+            .with(|s| s.tracks.extend([track("t1"), track("t2")]));
         f.sync.sync(f.account).await;
         f.source.with(|s| {
             s.unlisted.insert("t2".into());

@@ -102,6 +102,19 @@ impl Content {
         matches!(self, Content::Search(_))
     }
 
+    /// Scrolls this content back to where it was, for when it returns to the top.
+    pub fn restore_scroll<M: Send + 'static>(&self) -> Task<M> {
+        match self {
+            Content::Albums(screen) => screen.restore_scroll(),
+            Content::Artists(screen) => screen.restore_scroll(),
+            Content::Songs(screen) => screen.restore_scroll(),
+            Content::Playlists(screen) => screen.restore_scroll(),
+            Content::Favourites(screen) => screen.restore_scroll(),
+            Content::Playlist(screen) => screen.list.restore_scroll(),
+            _ => Task::none(),
+        }
+    }
+
     pub fn update(&mut self, message: Message, services: &Services) -> Task<Message> {
         match (self, message) {
             (Content::Home(screen), Message::Home(m)) => {

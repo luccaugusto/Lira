@@ -109,6 +109,14 @@ impl Favourites {
         column![tabs, content].into()
     }
 
+    pub fn restore_scroll<M: Send + 'static>(&self) -> Task<M> {
+        match &self.list {
+            List::Songs(screen) => screen.restore_scroll(),
+            List::Albums(screen) => screen.restore_scroll(),
+            List::Artists(screen) => screen.restore_scroll(),
+        }
+    }
+
     pub fn subscription(&self, services: &Services) -> Subscription<Message> {
         match &self.list {
             List::Songs(screen) => screen.subscription(services).map(Message::Songs),

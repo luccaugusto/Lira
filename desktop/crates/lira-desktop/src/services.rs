@@ -81,9 +81,9 @@ impl Services {
 
     /// Syncs `account`'s library now and then periodically. Needs a tokio runtime.
     pub fn start_sync(&self, account: &Account) {
-        self.library_source.set(Some(JellyfinLibrarySource::new(
-            self.client.clone(),
-            account.user_id.clone(),
+        self.library_source.set(Some((
+            account.id,
+            JellyfinLibrarySource::new(self.client.clone(), account.user_id.clone()),
         )));
         self.sync.start(account.id);
     }

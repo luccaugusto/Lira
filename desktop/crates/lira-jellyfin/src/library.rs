@@ -100,7 +100,9 @@ impl JellyfinLibrarySource {
             ids.extend(
                 page.items
                     .into_iter()
-                    .filter(|item| kind != LibraryKind::Playlists || mapping::is_audio_playlist(item))
+                    .filter(|item| {
+                        kind != LibraryKind::Playlists || mapping::is_audio_playlist(item)
+                    })
                     .filter_map(|item| item.id),
             );
             start += received;

@@ -158,6 +158,11 @@ impl<T> Pages<T> {
         }
     }
 
+    /// Where the list was last scrolled to.
+    pub fn viewport(&self) -> Viewport {
+        self.viewport
+    }
+
     pub fn get(&self, index: usize) -> Option<&T> {
         self.pages.get(&(index / PAGE_SIZE))?.get(index % PAGE_SIZE)
     }

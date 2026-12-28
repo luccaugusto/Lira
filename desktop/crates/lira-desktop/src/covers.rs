@@ -1,11 +1,14 @@
 //! Cover art for library items: kept in memory, cached on disk and fetched from the server a
 //! few at a time.
 
+use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use futures::FutureExt;
+use futures::future::{BoxFuture, Shared};
 use iced::widget::image::Handle;
 use lru::LruCache;
 use tokio::sync::Semaphore;
@@ -73,10 +76,15 @@ struct Inner {
     local: Option<Arc<dyn LocalCovers>>,
     memory: Mutex<LruCache<CoverKey, Handle>>,
     fetches: Semaphore,
+    /// Fetches under way, shared by every load of the same cover.
+    fetching: Mutex<HashMap<CoverKey, Fetch>>,
 }
 
+type Fetch = Shared<BoxFuture<'static, Option<Vec<u8>>>>;
+
 impl CoverCache {
-    /// A cache that keeps its files in `dir` and fetches missing covers from `source`.
+    /// A cache that keeps its files in `dir` and fetches missing covers from `source`. Removes
+    /// partial files an earlier run left behind.
     pub fn new(
         dir: impl Into<PathBuf>,
         source: Arc<dyn CoverSource>,
@@ -93,13 +101,16 @@ impl CoverCache {
         fetches: usize,
     ) -> Self {
         let memory = NonZeroUsize::new(memory).unwrap_or(NonZeroUsize::MIN);
+        let dir = dir.into();
+        remove_partial_files(&dir);
         Self {
             inner: Arc::new(Inner {
-                dir: dir.into(),
+                dir,
                 source,
                 local,
                 memory: Mutex::new(LruCache::new(memory)),
                 fetches: Semaphore::new(fetches.max(1)),
+                fetching: Mutex::default(),
             }),
         }
     }
@@ -120,14 +131,15 @@ impl CoverCache {
     }
 
     /// The cover from memory, a downloaded file, the disk cache or the server, in that order;
-    /// `None` when none of them has it.
+    /// `None` when none of them has it. Dropping the returned future does not stop a fetch
+    /// from the server: the cover is still cached on disk for the next load.
     pub async fn load(&self, key: CoverKey) -> Option<Handle> {
         if let Some(handle) = self.cached(&key) {
             return Some(handle);
         }
         let bytes = match self.read_local(&key).await {
             Some(bytes) => bytes,
-            None => self.fetch(&key).await?,
+            None => self.shared_fetch(&key).await?,
         };
         let handle = Handle::from_bytes(bytes);
         self.memory().put(key, handle.clone());
@@ -141,6 +153,23 @@ impl CoverCache {
             return Some(bytes);
         }
         tokio::fs::read(self.path(key)).await.ok()
+    }
+
+    /// Joins the fetch of `key` under way, or starts one that runs to the end on its own.
+    fn shared_fetch(&self, key: &CoverKey) -> Fetch {
+        let mut fetching = self.fetching();
+        if let Some(fetch) = fetching.get(key) {
+            return fetch.clone();
+        }
+        let (cache, owned) = (self.clone(), key.clone());
+        let task = tokio::spawn(async move {
+            let bytes = cache.fetch(&owned).await;
+            cache.fetching().remove(&owned);
+            bytes
+        });
+        let fetch = async move { task.await.ok().flatten() }.boxed().shared();
+        fetching.insert(key.clone(), fetch.clone());
+        fetch
     }
 
     async fn fetch(&self, key: &CoverKey) -> Option<Vec<u8>> {
@@ -163,6 +192,29 @@ impl CoverCache {
             .memory
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn fetching(&self) -> std::sync::MutexGuard<'_, HashMap<CoverKey, Fetch>> {
+        self.inner
+            .fetching
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+fn remove_partial_files(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "part")
+            && let Err(error) = std::fs::remove_file(&path)
+        {
+            tracing::warn!("couldn't remove {}: {error}", path.display());
+        }
     }
 }
 
@@ -311,6 +363,52 @@ mod tests {
         assert!(!cache.path(&key("a")).exists());
         cache.load(key("a")).await;
         assert_eq!(source.calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn loads_of_the_same_cover_share_one_fetch() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = Arc::new(FakeSource::default());
+        let cache = CoverCache::new(dir.path(), source.clone(), None);
+
+        let (a, b) = tokio::join!(cache.load(key("a")), cache.load(key("a")));
+
+        assert!(a.is_some() && b.is_some());
+        assert_eq!(source.calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_load_still_caches_the_cover() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = Arc::new(FakeSource::default());
+        let cache = CoverCache::new(dir.path(), source.clone(), None);
+
+        let load = tokio::spawn({
+            let cache = cache.clone();
+            async move { cache.load(key("a")).await }
+        });
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        load.abort();
+        tokio::time::sleep(Duration::from_millis(60)).await;
+
+        assert_eq!(std::fs::read(cache.path(&key("a"))).unwrap(), b"cover of a");
+        cache.load(key("a")).await;
+        assert_eq!(source.calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn opening_the_cache_removes_partial_files() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a-t-96.123-0.part"), b"half").unwrap();
+        std::fs::write(dir.path().join("b-t-96.jpg"), b"whole").unwrap();
+
+        CoverCache::new(dir.path(), Arc::new(FakeSource::default()), None);
+
+        let names: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["b-t-96.jpg"]);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

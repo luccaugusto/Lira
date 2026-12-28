@@ -5,11 +5,11 @@ use std::time::Duration;
 use iced::widget::{Space, column, container, scrollable, text};
 use iced::{Element, Fill, Subscription, Task};
 use lira_core::model::AccountId;
+use lira_core::store::Store;
 use lira_core::store::search::SearchResults;
-use lira_core::store::{Store, Topic};
 
-use crate::app::watch;
 use crate::covers::{CoverCache, CoverKey};
+use crate::library::library_changes;
 use crate::navigation::Page;
 use crate::screen::{albums, artists};
 use crate::services::Services;
@@ -171,11 +171,8 @@ impl Search {
     }
 
     pub fn subscription(&self, services: &Services) -> Subscription<Message> {
-        watch(
-            ("search", self.account, self.key),
-            services.store.changes(Topic::Library),
-        )
-        .map(|_| Message::Changed)
+        library_changes(("search", self.account, self.key), &services.store)
+            .map(|_| Message::Changed)
     }
 }
 

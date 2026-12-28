@@ -2,25 +2,32 @@
 //! database, and the rows and cells that show albums, artists and playlists.
 //!
 //! A screen with a paged list owns a [`LibraryList`] over a [`Source`]. The list re-counts and
-//! reloads its pages whenever the `Library` topic changes (its subscription emits once on
-//! start, which is also how it first loads) and loads covers for the items in view.
+//! reloads its pages when the `Library` topic changes, at most once per [`RELOAD_INTERVAL`]
+//! (its subscription emits once on start, which is also how it first loads), and loads covers
+//! for the items in view.
 
 use std::fmt::Debug;
+use std::time::Duration;
 
 use futures::future::BoxFuture;
 use iced::widget::image::Handle;
-use iced::widget::{button, center, column, container, text};
+use iced::widget::scrollable::AbsoluteOffset;
+use iced::widget::{Id, button, center, column, container, operation, text};
 use iced::{Element, Fill, Subscription, Task, Theme};
 use lira_core::model::AccountId;
 use lira_core::store::{Store, StoreError, Topic};
 
-use crate::app::watch;
+use crate::app::throttled_watch;
 use crate::covers::{CoverCache, CoverKey};
 use crate::navigation::Page;
 use crate::services::Services;
 use crate::widget::cover::{self, Covers, cover};
 use crate::widget::track_row::{self, COVER_SIZE};
 use crate::widget::virtual_list::{Layout, LoadPage, Pages, Viewport, virtual_list};
+
+/// The shortest time between two reloads of a screen while the library keeps changing, as it
+/// does page by page during a sync.
+pub const RELOAD_INTERVAL: Duration = Duration::from_millis(500);
 
 /// Width of a cover in a grid cell or shelf.
 pub const CELL_COVER: f32 = 150.0;
@@ -201,7 +208,8 @@ impl<S: Source> LibraryList<S> {
                 self.source.row(item, handle).map(Message::Open)
             },
             Message::Scrolled,
-        );
+        )
+        .id(self.scroll_id());
         match &self.error {
             Some(error) => column![
                 text(error).style(text::danger),
@@ -214,12 +222,29 @@ impl<S: Source> LibraryList<S> {
     }
 
     pub fn subscription(&self, services: &Services) -> Subscription<Message<S::Item>> {
-        watch(
-            ("library", self.account, self.key),
-            services.store.changes(Topic::Library),
-        )
-        .map(|_| Message::Changed)
+        library_changes(("library", self.account, self.key), &services.store)
+            .map(|_| Message::Changed)
     }
+
+    fn scroll_id(&self) -> Id {
+        Id::from(format!("library-list-{}", self.key))
+    }
+
+    /// Scrolls the list back to where it was, for when it is shown again: a new scrollable
+    /// starts at the top.
+    pub fn restore_scroll<M: Send + 'static>(&self) -> Task<M> {
+        let offset = AbsoluteOffset {
+            x: None,
+            y: Some(self.pages.viewport().offset),
+        };
+        operation::scroll_to(self.scroll_id(), offset)
+    }
+}
+
+/// Emits once at start, then after library changes at most once per [`RELOAD_INTERVAL`].
+/// `id` names the subscription, as for [`crate::app::watch`].
+pub fn library_changes<I: std::hash::Hash + 'static>(id: I, store: &Store) -> Subscription<()> {
+    throttled_watch(id, store.changes(Topic::Library), RELOAD_INTERVAL).map(|_| ())
 }
 
 /// A cover key for an item's own image.
@@ -324,9 +349,33 @@ pub async fn test_store() -> (Store, AccountId) {
     (store, account)
 }
 
+/// A cover cache whose source has no covers, and the directory it keeps them in, for tests.
+#[cfg(test)]
+pub fn test_covers() -> (tempfile::TempDir, CoverCache) {
+    struct NoCovers;
+
+    #[async_trait::async_trait]
+    impl crate::covers::CoverSource for NoCovers {
+        async fn fetch(&self, _: &CoverKey) -> anyhow::Result<Vec<u8>> {
+            anyhow::bail!("no covers")
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let cache = CoverCache::new(dir.path(), std::sync::Arc::new(NoCovers), None);
+    (dir, cache)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_list_has_its_own_scrollable() {
+        let list = |key| LibraryList::new(crate::screen::songs::Songs::default(), 1, key);
+        assert_eq!(list(3).scroll_id(), list(3).scroll_id());
+        assert_ne!(list(3).scroll_id(), list(4).scroll_id());
+    }
 
     #[test]
     fn counts_are_worded_in_the_singular_and_plural() {

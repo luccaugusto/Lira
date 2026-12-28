@@ -50,6 +50,13 @@ impl<T> Navigation<T> {
         self.stack.push(root);
     }
 
+    /// Leaves pages down to and including the topmost entry that `matches`; the root stays.
+    pub fn back_past(&mut self, matches: impl Fn(&T) -> bool) {
+        if let Some(index) = self.stack.iter().rposition(matches) {
+            self.stack.truncate(index.max(1));
+        }
+    }
+
     pub fn any(&self, matches: impl Fn(&T) -> bool) -> bool {
         self.stack.iter().any(matches)
     }
@@ -85,6 +92,21 @@ mod tests {
         nav.reset("songs");
         assert_eq!(*nav.current(), "songs");
         assert!(!nav.can_go_back());
+    }
+
+    #[test]
+    fn back_past_leaves_the_matching_entry_and_the_pages_above_it() {
+        let mut nav = Navigation::new("albums");
+        nav.push("search");
+        nav.push("album 1");
+        nav.push("artist 2");
+        nav.back_past(|entry| *entry == "search");
+        assert_eq!(*nav.current(), "albums");
+        assert!(!nav.can_go_back());
+
+        nav.back_past(|entry| *entry == "search");
+        nav.back_past(|entry| *entry == "albums");
+        assert_eq!(*nav.current(), "albums");
     }
 
     #[test]
