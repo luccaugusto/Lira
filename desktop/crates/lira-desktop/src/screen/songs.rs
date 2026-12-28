@@ -71,6 +71,7 @@ impl Source for Songs {
             .cover(cover)
             .on_press(Message::Play(PlayFrom::Item(index)))
             .on_add_to_queue(Message::Playback(Playback::AddToQueue(vec![track.clone()])))
+            .edits(!playability.is_offline(), Message::Edit)
             .into()
     }
 

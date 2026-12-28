@@ -70,7 +70,25 @@ impl Source for PlaylistTracks {
             .on_add_to_queue(Message::Playback(Playback::AddToQueue(vec![
                 item.track.clone(),
             ])))
+            .edits(!playability.is_offline(), Message::Edit)
             .into()
+    }
+
+    fn track_ids(
+        &self,
+        store: Store,
+        account: AccountId,
+    ) -> Option<BoxFuture<'static, Result<Vec<String>, StoreError>>> {
+        let id = self.id.clone();
+        Some(
+            async move {
+                let detail = store.playlist_detail(account, &id).await?;
+                Ok(detail
+                    .map(|detail| detail.tracks.into_iter().map(|item| item.track.id).collect())
+                    .unwrap_or_default())
+            }
+            .boxed(),
+        )
     }
 
     /// The whole playlist, from `from`.
@@ -143,6 +161,11 @@ impl PlaylistPage {
                     button(text("Shuffle"))
                         .style(button::secondary)
                         .on_press(Message::Play(PlayFrom::Shuffle)),
+                    button(text("Add to playlist"))
+                        .style(button::secondary)
+                        .on_press_maybe(
+                            (!playability.is_offline()).then_some(Message::AddAllToPlaylist)
+                        ),
                 ]
                 .spacing(8),
             );
@@ -226,5 +249,13 @@ mod tests {
             play(PlayFrom::Shuffle).await.unwrap(),
             Playback::Shuffle { tracks, .. } if tracks.len() == 3
         ));
+        assert_eq!(
+            source
+                .track_ids(store.clone(), account)
+                .unwrap()
+                .await
+                .unwrap(),
+            ["t2", "t1", "t2"]
+        );
     }
 }

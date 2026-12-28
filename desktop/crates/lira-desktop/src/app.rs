@@ -39,15 +39,24 @@
 //! **Offline.** The app follows the services' [`Playability`] and hands it to every view that
 //! shows songs, which grey out and disable the ones that can't play; while offline, a strip
 //! above the player bar says so.
+//!
+//! **Edits.** Favourite and playlist changes travel like playback requests: screens, the player
+//! bar and the queue panel ask with an [`Edit`], which the app intercepts and makes through the
+//! services. A heart changes only once the server and then the database have, so a failure
+//! leaves it as it was and shows in the notice. "Add to playlist" opens the playlist picker
+//! over the shell. Views offer no edits while offline.
 
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::time::Duration;
 
 use iced::futures::Stream;
 use iced::widget::{
-    Id, button, center, column, container, operation, progress_bar, row, rule, text, text_input,
+    Id, button, center, column, container, opaque, operation, progress_bar, row, rule, stack,
+    text, text_input,
 };
-use iced::{Element, Fill, Subscription, Task, Theme, keyboard, window};
+use iced::{Color, Element, Fill, Subscription, Task, Theme, keyboard, window};
+use lira_core::favorites::FavoriteKind;
 use lira_core::model::{Account, AccountId};
 use lira_core::playability::Playability;
 use lira_core::playback::PlaybackState;
@@ -55,9 +64,10 @@ use lira_core::sync::SyncStatus;
 use tokio::sync::watch as tokio_watch;
 
 use crate::content::{self, Content};
-use crate::message::{Message, Playback};
+use crate::message::{Edit, Message, Playback};
 use crate::navigation::{Navigation, Page};
 use crate::player_bar::{self, PlayerBar};
+use crate::playlist_picker::{self, PlaylistPicker};
 use crate::queue_panel::{self, QueuePanel};
 use crate::screen::{account, search, signin};
 use crate::services::Services;
@@ -119,6 +129,11 @@ pub struct App {
     queue_panel: QueuePanel,
     queue_open: bool,
     quitting: bool,
+    /// Shown over the shell while songs are being added to a playlist.
+    picker: Option<PlaylistPicker>,
+    /// Favourite marks of songs changed since sign-in: the queue keeps the songs as they were
+    /// when queued, and the player bar shows these instead.
+    track_favorites: HashMap<String, bool>,
 }
 
 enum State {
@@ -221,6 +236,8 @@ impl App {
             queue_panel: QueuePanel::default(),
             queue_open: false,
             quitting: false,
+            picker: None,
+            track_favorites: HashMap::new(),
             services,
         };
         (app, restore)
@@ -305,6 +322,10 @@ impl App {
                     self.play(playback.clone());
                     return Task::none();
                 }
+                if let Some(edit) = message.edit() {
+                    let edit = edit.clone();
+                    return self.edit(edit);
+                }
                 self.route(id, message)
             }
             Message::Quit => {
@@ -347,6 +368,7 @@ impl App {
                 }
                 Task::none()
             }
+            Message::Player(player_bar::Message::Edit(edit)) => self.edit(edit),
             Message::Player(player_bar::Message::ToggleQueue) => {
                 self.queue_open = !self.queue_open;
                 Task::none()
@@ -356,6 +378,10 @@ impl App {
                     self.play(playback);
                 }
                 Task::none()
+            }
+            Message::Queue(queue_panel::Message::SaveAsPlaylist) => {
+                let ids = queue_panel::shown_track_ids(&self.playback.queue);
+                self.edit(Edit::AddToPlaylist(ids))
             }
             Message::Queue(message) => {
                 let from_key = matches!(
@@ -372,6 +398,24 @@ impl App {
                 }
                 Task::none()
             }
+            Message::FavoriteSet {
+                kind,
+                id,
+                on,
+                result,
+            } => {
+                match result {
+                    Ok(()) if kind == FavoriteKind::Track => {
+                        self.track_favorites.insert(id, on);
+                    }
+                    Ok(()) => {}
+                    Err(error) => {
+                        self.notice = Some(format!("Couldn't change the favourite: {error}"));
+                    }
+                }
+                Task::none()
+            }
+            Message::Picker(message) => self.picker_message(message),
             Message::DismissNotice => {
                 self.notice = None;
                 Task::none()
@@ -399,6 +443,77 @@ impl App {
                 _ => Task::none(),
             },
         }
+    }
+
+    /// Makes a change to the library on the server; nothing while offline or signed out.
+    fn edit(&mut self, edit: Edit) -> Task<Message> {
+        let State::SignedIn(shell) = &self.state else {
+            return Task::none();
+        };
+        if self.playability.is_offline() {
+            return Task::none();
+        }
+        let account = shell.account.id;
+        match edit {
+            Edit::Favorite { kind, id, on } => {
+                let favorites = self.services.favorites.clone();
+                Task::future(async move {
+                    let result = favorites
+                        .set(account, kind, &id, on)
+                        .await
+                        .map_err(|error| error.to_string());
+                    Message::FavoriteSet {
+                        kind,
+                        id,
+                        on,
+                        result,
+                    }
+                })
+            }
+            Edit::AddToPlaylist(ids) => {
+                if ids.is_empty() || self.picker.is_some() {
+                    return Task::none();
+                }
+                let (picker, load) = PlaylistPicker::open(account, ids, &self.services.store);
+                self.picker = Some(picker);
+                Task::batch([
+                    load.map(Message::Picker),
+                    operation::focus(Id::new(playlist_picker::NAME_ID)),
+                ])
+            }
+        }
+    }
+
+    /// Closes the picker once its change is made; a change that finishes after the picker
+    /// closed (on signing out) reports a failure in the notice.
+    fn picker_message(&mut self, message: playlist_picker::Message) -> Task<Message> {
+        use playlist_picker::Message as Picker;
+        let Some(picker) = &mut self.picker else {
+            if let Picker::Done(Err(error)) = message {
+                self.notice = Some(format!("Couldn't change the playlist: {error}"));
+            }
+            return Task::none();
+        };
+        let close = match &message {
+            Picker::Done(Ok(_)) => true,
+            Picker::Cancel => !picker.is_working(),
+            _ => false,
+        };
+        if close {
+            self.picker = None;
+            return Task::none();
+        }
+        picker.update(message, &self.services).map(Message::Picker)
+    }
+
+    /// Whether the song playing now is a favourite, counting changes made since it was queued.
+    fn current_favorite(&self) -> bool {
+        self.playback.current().is_some_and(|entry| {
+            self.track_favorites
+                .get(&entry.item.id)
+                .copied()
+                .unwrap_or(entry.item.is_favorite)
+        })
     }
 
     fn play(&self, playback: Playback) {
@@ -431,12 +546,16 @@ impl App {
             }
             (Some(account), _) => {
                 self.state = State::SignedIn(Shell::new(account.clone(), &self.services));
+                self.picker = None;
+                self.track_favorites.clear();
                 let services = self.services.clone();
                 Task::future(async move { services.start_sync(&account) }).discard()
             }
             (None, State::SignedOut(_)) => Task::none(),
             (None, _) => {
                 self.state = State::SignedOut(signin::SignIn::new());
+                self.picker = None;
+                self.track_favorites.clear();
                 self.sync = SyncStatus::Idle;
                 self.sync_error = None;
                 Task::none()
@@ -445,7 +564,8 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        let content = match &self.state {
+        let editable = !self.playability.is_offline();
+        let content: Element<'_, Message> = match &self.state {
             State::Starting => center(text("Lira").size(28)).into(),
             State::SignedOut(screen) => screen.view().map(Message::SignIn),
             State::SignedIn(shell) => {
@@ -453,7 +573,11 @@ impl App {
                 if self.queue_open {
                     middle = middle
                         .push(rule::vertical(1))
-                        .push(self.queue_panel.view(&self.playback).map(Message::Queue));
+                        .push(
+                            self.queue_panel
+                                .view(&self.playback, editable)
+                                .map(Message::Queue),
+                        );
                 }
                 let mut layout = column![container(middle).height(Fill)];
                 if self.playability.is_offline() {
@@ -462,11 +586,24 @@ impl App {
                 layout
                     .push(
                         self.player
-                            .view(&self.playback, self.queue_open)
+                            .view(
+                                &self.playback,
+                                self.queue_open,
+                                self.current_favorite(),
+                                editable,
+                            )
                             .map(Message::Player),
                     )
                     .into()
             }
+        };
+        let content = match (&self.picker, &self.state) {
+            (Some(picker), State::SignedIn(_)) => stack![
+                content,
+                opaque(center(picker.view(editable).map(Message::Picker)).style(backdrop)),
+            ]
+            .into(),
+            _ => content,
         };
         let mut banners = column![];
         if let Some(notice) = &self.notice {
@@ -547,6 +684,19 @@ impl App {
 fn request_sync(services: &Services) -> Task<Message> {
     let services = services.clone();
     Task::future(async move { services.request_sync() }).discard()
+}
+
+fn backdrop(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(
+            Color {
+                a: 0.5,
+                ..Color::BLACK
+            }
+            .into(),
+        ),
+        ..container::Style::default()
+    }
 }
 
 fn banner<'a>(message: &'a str, action: &'a str, on_press: Message) -> Element<'a, Message> {

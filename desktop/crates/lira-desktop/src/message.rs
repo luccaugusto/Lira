@@ -1,3 +1,4 @@
+use lira_core::favorites::FavoriteKind;
 use lira_core::model::{Account, Track};
 use lira_core::playability::Playability;
 use lira_core::playback::{PlaybackHandle, PlaybackState};
@@ -6,7 +7,7 @@ use lira_core::sync::SyncStatus;
 use crate::app::Section;
 use crate::content;
 use crate::screen::{account, signin};
-use crate::{player_bar, queue_panel};
+use crate::{player_bar, playlist_picker, queue_panel};
 
 /// Everything the app reacts to. Each screen's messages arrive wrapped in its own variant.
 #[derive(Debug, Clone)]
@@ -34,6 +35,42 @@ pub enum Message {
     PlayabilityChanged(Playability),
     Player(player_bar::Message),
     Queue(queue_panel::Message),
+    /// The server's answer to [`Edit::Favorite`]; the error is in words for the user.
+    FavoriteSet {
+        kind: FavoriteKind,
+        id: String,
+        on: bool,
+        result: Result<(), String>,
+    },
+    Picker(playlist_picker::Message),
+}
+
+/// A change to the library on the server, asked for by a screen, the player bar or the queue
+/// panel. The app makes it; views offer none while offline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Edit {
+    Favorite {
+        kind: FavoriteKind,
+        id: String,
+        on: bool,
+    },
+    /// Opens the playlist picker for these songs.
+    AddToPlaylist(Vec<String>),
+}
+
+impl Edit {
+    /// Turns the song's favourite mark over.
+    pub fn toggle_favorite(track: &Track) -> Self {
+        Edit::Favorite {
+            kind: FavoriteKind::Track,
+            id: track.id.clone(),
+            on: !track.is_favorite,
+        }
+    }
+
+    pub fn add_to_playlist<'a>(tracks: impl IntoIterator<Item = &'a Track>) -> Self {
+        Edit::AddToPlaylist(tracks.into_iter().map(|track| track.id.clone()).collect())
+    }
 }
 
 /// A change to what plays, asked for by a screen, the player bar, the queue panel or a key.

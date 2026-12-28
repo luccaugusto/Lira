@@ -9,6 +9,7 @@ mod mpv;
 mod navigation;
 mod network;
 mod player_bar;
+mod playlist_picker;
 mod queue_panel;
 mod screen;
 mod secrets;

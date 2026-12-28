@@ -1,5 +1,5 @@
 //! The queue beside the content: "Now playing", "Next in queue" and "Next from: <source>",
-//! with a row selected for the keyboard (Delete, Alt+Up, Alt+Down).
+//! with a row selected for the keyboard (Delete, Alt+Up, Alt+Down), and "Save as playlist".
 
 use iced::widget::{button, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Fill};
@@ -22,6 +22,8 @@ pub enum Message {
     RemoveSelected,
     MoveSelectedUp,
     MoveSelectedDown,
+    /// Handled by the app, with [`shown_track_ids`].
+    SaveAsPlaylist,
 }
 
 #[derive(Debug, Default)]
@@ -37,6 +39,17 @@ enum Place {
     Added(usize, usize),
     /// Index in "Next from", and how many songs it has.
     Upcoming(usize, usize),
+}
+
+/// The songs the panel lists, in its order: what plays now, then what plays next.
+pub fn shown_track_ids(queue: &PlayQueue<Track>) -> Vec<String> {
+    queue
+        .current()
+        .into_iter()
+        .chain(queue.added.iter())
+        .chain(queue.upcoming())
+        .map(|entry| entry.item.id.clone())
+        .collect()
 }
 
 fn place(queue: &PlayQueue<Track>, uid: i64) -> Option<Place> {
@@ -85,6 +98,7 @@ impl QueuePanel {
             Message::RemoveSelected => self.remove(queue, self.selected?),
             Message::MoveSelectedUp => moved(queue, self.selected?, true),
             Message::MoveSelectedDown => moved(queue, self.selected?, false),
+            Message::SaveAsPlaylist => None,
         }
     }
 
@@ -110,7 +124,8 @@ impl QueuePanel {
         Some(Playback::Remove(uid))
     }
 
-    pub fn view<'a>(&'a self, state: &'a PlaybackState) -> Element<'a, Message> {
+    /// "Save as playlist" is disabled when not `editable`.
+    pub fn view<'a>(&'a self, state: &'a PlaybackState, editable: bool) -> Element<'a, Message> {
         let queue = &state.queue;
         let Some(current) = queue.current() else {
             return container(text("Nothing is playing.").style(muted))
@@ -118,9 +133,16 @@ impl QueuePanel {
                 .width(WIDTH)
                 .into();
         };
-        let mut content = column![heading("Now playing"), self.row(current, Place::Current)]
-            .spacing(2)
-            .padding(8);
+        let save = button(text("Save as playlist").size(13))
+            .style(button::secondary)
+            .on_press_maybe(editable.then_some(Message::SaveAsPlaylist));
+        let mut content = column![
+            container(save).width(Fill).align_right(Fill),
+            heading("Now playing"),
+            self.row(current, Place::Current)
+        ]
+        .spacing(2)
+        .padding(8);
         if !queue.added.is_empty() {
             content = content.push(heading("Next in queue"));
             let len = queue.added.len();
@@ -275,6 +297,13 @@ mod tests {
             Some(Playback::Remove(x1))
         );
         assert_eq!(panel.selected, Some(uid(&q, "s1")));
+    }
+
+    #[test]
+    fn saving_takes_the_listed_songs_in_order() {
+        let q = queue();
+        assert_eq!(shown_track_ids(&q), ["s0", "x0", "x1", "s1", "s2", "s3"]);
+        assert!(shown_track_ids(&PlayQueue::default()).is_empty());
     }
 
     #[test]
