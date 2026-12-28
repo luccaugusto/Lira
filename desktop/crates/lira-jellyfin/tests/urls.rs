@@ -77,3 +77,21 @@ fn auth_headers_carry_the_full_authorization() {
         )]
     );
 }
+
+#[test]
+fn download_source_uses_the_download_urls_and_full_auth_header() {
+    use lira_core::server::DownloadSource;
+    let c = client(Some("tok"));
+    let source: &dyn DownloadSource = &c;
+
+    assert_eq!(
+        source.song_url("abc", DownloadQuality::Opus128),
+        c.download_url("abc", DownloadQuality::Opus128)
+    );
+    assert_eq!(
+        source.cover_url("abc", "t1").unwrap(),
+        "http://jelly.test:8096/Items/abc/Images/Primary?tag=t1&maxWidth=600&maxHeight=600&quality=90"
+    );
+    assert_eq!(source.headers(), c.auth_headers());
+    assert_eq!(client(None).song_url("abc", DownloadQuality::Original), None);
+}

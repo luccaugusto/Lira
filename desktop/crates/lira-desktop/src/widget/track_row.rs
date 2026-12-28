@@ -23,15 +23,7 @@ pub const COVER_SIZE: u32 = 2 * COVER as u32;
 const DISABLED_ALPHA: f32 = 0.38;
 const MENU_WIDTH: f32 = 180.0;
 
-/// Where a song's download stands, as the downloads table records it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[expect(dead_code, reason = "the downloads table fills it in")]
-pub enum DownloadState {
-    Queued,
-    Downloading,
-    Done,
-    Failed,
-}
+pub use lira_core::downloads::DownloadState;
 
 /// The key of a track row's cover, when the track has one.
 pub fn cover_key(track: &Track) -> Option<CoverKey> {
