@@ -2,7 +2,7 @@
 //! and `playerctl`.
 
 // Remove once the app calls `spawn`.
-#![allow(dead_code)]
+#![expect(dead_code)]
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -139,10 +139,6 @@ impl LiraPlayer {
     fn state(&self) -> PlaybackState {
         self.handle.state().borrow().clone()
     }
-
-    fn seek_to(&self, position_ms: i64) {
-        self.handle.seek(position_ms.max(0) as u64);
-    }
 }
 
 impl RootInterface for LiraPlayer {
@@ -209,12 +205,14 @@ impl PlayerInterface for LiraPlayer {
     async fn pause(&self) -> fdo::Result<()> {
         if !self.state().paused {
             self.handle.toggle_play_pause();
+            self.handle.settled().await;
         }
         Ok(())
     }
 
     async fn play_pause(&self) -> fdo::Result<()> {
         self.handle.toggle_play_pause();
+        self.handle.settled().await;
         Ok(())
     }
 
@@ -225,17 +223,20 @@ impl PlayerInterface for LiraPlayer {
     async fn play(&self) -> fdo::Result<()> {
         if self.state().paused {
             self.handle.toggle_play_pause();
+            self.handle.settled().await;
         }
         Ok(())
     }
 
     async fn seek(&self, offset: Time) -> fdo::Result<()> {
         let state = self.state();
-        self.seek_to(seek_target_ms(
-            state.position_ms,
-            state.duration_ms,
-            offset.as_micros(),
-        ));
+        if state.current().is_none() {
+            return Ok(());
+        }
+        match seek_action(state.position_ms, state.duration_ms, offset.as_micros()) {
+            SeekAction::Next => self.handle.next(),
+            SeekAction::To(ms) => self.handle.seek(ms),
+        }
         Ok(())
     }
 
@@ -244,8 +245,11 @@ impl PlayerInterface for LiraPlayer {
         let is_current = state
             .current()
             .is_some_and(|entry| track_object_path(entry.uid) == track_id.as_str());
-        if is_current && !position.is_negative() {
-            self.seek_to(position.as_millis());
+        let within_song = state
+            .duration_ms
+            .is_none_or(|duration| position.as_millis() <= duration as i64);
+        if is_current && !position.is_negative() && within_song {
+            self.handle.seek(position.as_millis() as u64);
         }
         Ok(())
     }
@@ -267,6 +271,7 @@ impl PlayerInterface for LiraPlayer {
         for _ in 0..repeat_steps(from, repeat_mode(loop_status)) {
             self.handle.cycle_repeat();
         }
+        self.handle.settled().await;
         Ok(())
     }
 
@@ -285,6 +290,7 @@ impl PlayerInterface for LiraPlayer {
     async fn set_shuffle(&self, shuffle: bool) -> zbus::Result<()> {
         if self.state().queue.shuffle != shuffle {
             self.handle.toggle_shuffle();
+            self.handle.settled().await;
         }
         Ok(())
     }
@@ -473,12 +479,19 @@ fn micros(ms: u64) -> Time {
     Time::from_micros(i64::try_from(ms.saturating_mul(1000)).unwrap_or(i64::MAX))
 }
 
-/// Where `Seek(offset)` lands, in milliseconds, kept within the song.
-fn seek_target_ms(position_ms: u64, duration_ms: Option<u64>, offset_us: i64) -> i64 {
-    let target = (position_ms as i64).saturating_add(offset_us / 1000).max(0);
+#[derive(Debug, PartialEq, Eq)]
+enum SeekAction {
+    Next,
+    To(u64),
+}
+
+/// What `Seek(offset)` does: a target at or past the end skips to the next song, one before the
+/// start goes to the start.
+fn seek_action(position_ms: u64, duration_ms: Option<u64>, offset_us: i64) -> SeekAction {
+    let target = (position_ms as i64).saturating_add(offset_us / 1000);
     match duration_ms {
-        Some(duration) => target.min(duration as i64),
-        None => target,
+        Some(duration) if target >= duration as i64 => SeekAction::Next,
+        _ => SeekAction::To(target.max(0) as u64),
     }
 }
 
@@ -644,11 +657,13 @@ mod tests {
     }
 
     #[test]
-    fn seek_targets_stay_inside_the_song() {
-        assert_eq!(seek_target_ms(10_000, Some(60_000), 5_000_000), 15_000);
-        assert_eq!(seek_target_ms(10_000, Some(60_000), -20_000_000), 0);
-        assert_eq!(seek_target_ms(50_000, Some(60_000), 30_000_000), 60_000);
-        assert_eq!(seek_target_ms(50_000, None, 30_000_000), 80_000);
+    fn seeking_past_the_end_skips_to_the_next_song() {
+        use SeekAction::*;
+        assert_eq!(seek_action(10_000, Some(60_000), 5_000_000), To(15_000));
+        assert_eq!(seek_action(10_000, Some(60_000), -20_000_000), To(0));
+        assert_eq!(seek_action(50_000, Some(60_000), 30_000_000), Next);
+        assert_eq!(seek_action(50_000, Some(60_000), 10_000_000), Next);
+        assert_eq!(seek_action(50_000, None, 30_000_000), To(80_000));
     }
 
     #[test]
