@@ -264,7 +264,8 @@ impl Store {
         self.call(move |conn| {
             conn.execute(
                 &format!(
-                    "UPDATE {} SET is_favorite = (id IN (SELECT value FROM json_each(?2))) WHERE account_id = ?1",
+                    "UPDATE {} SET is_favorite = (id IN (SELECT value FROM json_each(?2)))
+                     WHERE account_id = ?1 AND is_favorite IS NOT (id IN (SELECT value FROM json_each(?2)))",
                     table(kind)
                 ),
                 (account, json),

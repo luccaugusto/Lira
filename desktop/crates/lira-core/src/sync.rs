@@ -15,7 +15,7 @@ use crate::store::{Store, StoreError};
 /// How often a started `SyncRunner` syncs; pass it to `SyncRunner::new` outside tests.
 pub const DEFAULT_SYNC_PERIOD: Duration = Duration::from_secs(6 * 60 * 60);
 const PAGE_SIZE: u32 = 500;
-const ID_CHUNK: usize = 200;
+const ID_CHUNK: usize = 100;
 /// Re-fetches a little before the last sync, so items saved while it ran are not lost.
 const OVERLAP_MS: i64 = 5 * 60 * 1000;
 const DELETION_CHECK_INTERVAL_MS: i64 = 7 * 24 * 60 * 60 * 1000;
@@ -40,6 +40,16 @@ enum SyncError {
     Server(#[from] ServerError),
     #[error(transparent)]
     Store(#[from] StoreError),
+}
+
+tokio::task_local! {
+    static SYNCING: AccountId;
+}
+
+/// The account being synced, when called from a [`LibrarySync::sync`]; a shared source
+/// checks it to refuse calls meant for another account.
+pub fn syncing_account() -> Option<AccountId> {
+    SYNCING.try_with(|account| *account).ok()
 }
 
 /// Sets the status back to idle if a sync is dropped part-way.
@@ -91,7 +101,7 @@ impl LibrarySync {
             status: &self.status,
             armed: true,
         };
-        let result = self.run(account).await;
+        let result = SYNCING.scope(account, self.run(account)).await;
         guard.armed = false;
         match result {
             Ok(()) => {
@@ -216,11 +226,22 @@ impl LibrarySync {
                 .await?
                 .into_iter()
                 .collect();
+            // The id list can miss items that moved while it was paged, so each is asked for again.
             let gone: Vec<String> = local.difference(&remote).cloned().collect();
             for chunk in gone.chunks(ID_CHUNK) {
-                self.store
-                    .delete_library_items(account, kind, chunk.to_vec())
-                    .await?;
+                let found = self.source.items_by_ids(kind, chunk).await?;
+                let still_there = item_ids(&found);
+                let deleted: Vec<String> = chunk
+                    .iter()
+                    .filter(|id| !still_there.contains(*id))
+                    .cloned()
+                    .collect();
+                self.save(account, found).await?;
+                if !deleted.is_empty() {
+                    self.store
+                        .delete_library_items(account, kind, deleted)
+                        .await?;
+                }
             }
             let unknown: Vec<String> = remote.difference(&local).cloned().collect();
             for chunk in unknown.chunks(ID_CHUNK) {
@@ -241,6 +262,15 @@ impl LibrarySync {
             RemoteItems::Tracks(v) => self.store.upsert_tracks(account, v).await,
             RemoteItems::Playlists(v) => self.store.upsert_playlists(account, v).await,
         }
+    }
+}
+
+fn item_ids(items: &RemoteItems) -> HashSet<String> {
+    match items {
+        RemoteItems::Artists(v) => v.iter().map(|x| x.id.clone()).collect(),
+        RemoteItems::Albums(v) => v.iter().map(|x| x.0.id.clone()).collect(),
+        RemoteItems::Tracks(v) => v.iter().map(|x| x.id.clone()).collect(),
+        RemoteItems::Playlists(v) => v.iter().map(|x| x.id.clone()).collect(),
     }
 }
 
@@ -282,8 +312,10 @@ impl SyncRunner {
             .push(Arc::new(move |account| Box::pin(listener(account))));
     }
 
-    /// Syncs `account` now, then every period, replacing any earlier schedule.
+    /// Syncs `account` now, then every period, replacing any earlier schedule and stopping
+    /// any requested sync.
     pub fn start(&self, account: AccountId) {
+        self.stop();
         let sync = self.sync.clone();
         let listeners = self.listeners.clone();
         let period = self.period;
@@ -298,7 +330,7 @@ impl SyncRunner {
         self.stop_with(Some(handle));
     }
 
-    /// Stops the schedule and any requested sync; a sync cut short leaves the status idle.
+    /// Stops the schedule and any requested sync, and sets the status to idle.
     pub fn stop(&self) {
         self.stop_with(None);
         if let Some(job) = self
@@ -309,6 +341,7 @@ impl SyncRunner {
         {
             job.abort();
         }
+        self.sync.status.send_replace(SyncStatus::Idle);
     }
 
     /// Starts a sync in the background unless one started here is still running.
@@ -434,6 +467,9 @@ mod tests {
         album_artists_listed: bool,
         hide_changes: bool,
         failing: bool,
+        /// Left out of `ids` though the server still has them.
+        unlisted: HashSet<String>,
+        syncing_accounts: Vec<Option<AccountId>>,
     }
 
     struct FakeSource(Mutex<SourceState>);
@@ -545,7 +581,13 @@ mod tests {
         }
 
         async fn ids(&self, kind: LibraryKind) -> Result<HashSet<String>, ServerError> {
-            Ok(self.with(|s| ids_of(&select(s, kind)).into_iter().collect()))
+            Ok(self.with(|s| {
+                s.syncing_accounts.push(syncing_account());
+                ids_of(&select(s, kind))
+                    .into_iter()
+                    .filter(|id| !s.unlisted.contains(id))
+                    .collect()
+            }))
         }
 
         async fn favorite_ids(&self, kind: LibraryKind) -> Result<HashSet<String>, ServerError> {
@@ -748,6 +790,94 @@ mod tests {
                 .last_deletion_check,
             Some(f.clock.now_ms())
         );
+    }
+
+    #[tokio::test]
+    async fn weekly_check_keeps_items_the_id_list_missed() {
+        let f = fixture().await;
+        f.source.with(|s| s.tracks.extend([track("t1"), track("t2")]));
+        f.sync.sync(f.account).await;
+        f.source.with(|s| {
+            s.unlisted.insert("t2".into());
+            s.hide_changes = true;
+        });
+        f.clock.advance(8 * DAY);
+
+        assert!(f.sync.sync(f.account).await);
+
+        assert_eq!(f.ids(LibraryKind::Tracks).await, ["t1", "t2"]);
+        let seen = f.source.with(|s| s.syncing_accounts.clone());
+        assert!(!seen.is_empty());
+        assert!(seen.iter().all(|account| *account == Some(f.account)));
+    }
+
+    #[tokio::test]
+    async fn only_changed_favourite_flags_are_written() {
+        let f = fixture().await;
+        f.source.with(|s| {
+            s.tracks.extend([track("t1"), track("t2"), track("t3")]);
+            s.favorites.insert("t1".into());
+        });
+        f.sync.sync(f.account).await;
+        f.store
+            .call(|c| {
+                c.execute_batch(
+                    "CREATE TEMP TABLE updated (id TEXT);
+                     CREATE TEMP TRIGGER count_updates AFTER UPDATE ON main.tracks
+                     BEGIN INSERT INTO updated VALUES (NEW.id); END;",
+                )
+            })
+            .await
+            .unwrap();
+        f.source.with(|s| {
+            s.hide_changes = true;
+            s.favorites.insert("t2".into());
+        });
+
+        f.sync.sync(f.account).await;
+
+        let updated: Vec<String> = f
+            .store
+            .call(|c| {
+                c.prepare("SELECT id FROM updated")?
+                    .query_map([], |r| r.get(0))?
+                    .collect()
+            })
+            .await
+            .unwrap();
+        assert_eq!(updated, ["t2"]);
+    }
+
+    #[tokio::test]
+    async fn stopping_the_runner_clears_a_failure() {
+        let f = fixture().await;
+        f.source.with(|s| s.failing = true);
+        let runner = SyncRunner::new(f.sync.clone(), DEFAULT_SYNC_PERIOD);
+        runner.sync_now(f.account).await;
+        assert!(matches!(*runner.status().borrow(), SyncStatus::Failed(_)));
+
+        runner.stop();
+
+        assert_eq!(*runner.status().borrow(), SyncStatus::Idle);
+    }
+
+    #[tokio::test]
+    async fn starting_the_runner_stops_a_requested_sync() {
+        let f = fixture().await;
+        let runner = SyncRunner::new(f.sync.clone(), DEFAULT_SYNC_PERIOD);
+        let lock = f.sync.lock.lock().await;
+        runner.request(f.account);
+
+        runner.start(f.account);
+
+        assert!(runner.requested.lock().unwrap().is_none());
+        drop(lock);
+        runner.stop();
+    }
+
+    #[test]
+    fn no_account_is_syncing_outside_a_sync() {
+        assert_eq!(syncing_account(), None);
     }
 
     #[tokio::test]

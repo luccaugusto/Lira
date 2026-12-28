@@ -89,6 +89,7 @@ impl JellyfinLibrarySource {
             });
             query.push(("enableUserData", "false".into()));
             query.push(("enableImages", "false".into()));
+            query.push(("sortBy", "SortName".into()));
             query.push(("startIndex", start.to_string()));
             query.push(("limit", ID_PAGE.to_string()));
             if favorites_only {
@@ -96,7 +97,12 @@ impl JellyfinLibrarySource {
             }
             let (page, _) = self.get(list_path(kind), &query).await?;
             let received = page.items.len() as u32;
-            ids.extend(page.items.into_iter().filter_map(|item| item.id));
+            ids.extend(
+                page.items
+                    .into_iter()
+                    .filter(|item| kind != LibraryKind::Playlists || mapping::is_audio_playlist(item))
+                    .filter_map(|item| item.id),
+            );
             start += received;
             if received == 0 || start >= page.total_record_count {
                 return Ok(ids);

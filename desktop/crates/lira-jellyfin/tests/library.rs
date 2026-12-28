@@ -344,6 +344,7 @@ async fn ids_page_through_the_whole_library() {
         .and(query_param("enableUserData", "false"))
         .and(query_param("enableImages", "false"))
         .and(lacks_param("filters"))
+        .and(query_param("sortBy", "SortName"))
         .and(query_param("startIndex", "0"))
         .respond_with(json(IDS_PAGE_1))
         .expect(1)
@@ -363,6 +364,24 @@ async fn ids_page_through_the_whole_library() {
         ids,
         HashSet::from(["a1".to_string(), "a2".to_string(), "a3".to_string()])
     );
+}
+
+#[tokio::test]
+async fn playlist_ids_leave_out_video_playlists() {
+    let mock = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/Items"))
+        .and(query_param("includeItemTypes", "Playlist"))
+        .respond_with(json(PLAYLISTS))
+        .mount(&mock)
+        .await;
+
+    let ids = source(&mock.uri())
+        .ids(LibraryKind::Playlists)
+        .await
+        .unwrap();
+
+    assert_eq!(ids, HashSet::from(["p1".to_string(), "p3".to_string()]));
 }
 
 #[tokio::test]
