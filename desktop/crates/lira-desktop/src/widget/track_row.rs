@@ -18,6 +18,7 @@ const DISABLED_ALPHA: f32 = 0.38;
 
 /// Where a song's download stands, as the downloads table records it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(dead_code, reason = "the downloads table fills it in")]
 pub enum DownloadState {
     Queued,
     Downloading,

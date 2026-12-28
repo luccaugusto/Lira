@@ -19,6 +19,7 @@ iced.workspace = true
 keyring.workspace = true
 lru.workspace = true
 mpris-server.workspace = true
+reqwest.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true

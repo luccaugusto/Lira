@@ -1,0 +1,172 @@
+//! What fills the signed-in layout's content area: a section's list or a page opened from a row.
+
+use iced::widget::{center, text};
+use iced::{Element, Subscription, Task};
+use lira_core::model::AccountId;
+
+use crate::app::Section;
+use crate::library::LibraryList;
+use crate::navigation::Page;
+use crate::screen::{
+    album, albums, artist, artists, favourites, home, playlist, playlists, search, songs,
+};
+use crate::services::Services;
+
+pub enum Content {
+    Home(home::Home),
+    Albums(albums::Screen),
+    Artists(artists::Screen),
+    Songs(songs::Screen),
+    Playlists(playlists::Screen),
+    Favourites(favourites::Favourites),
+    Search(search::Search),
+    Album(album::AlbumPage),
+    Artist(artist::ArtistPage),
+    Playlist(playlist::PlaylistPage),
+    /// Not built yet.
+    Downloads,
+    /// The shell shows its own account screen.
+    Account,
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    Home(home::Message),
+    Albums(albums::Message),
+    Artists(artists::Message),
+    Songs(songs::Message),
+    Playlists(playlists::Message),
+    Favourites(favourites::Message),
+    Search(search::Message),
+    Album(album::Message),
+    Artist(artist::Message),
+    Playlist(playlist::Message),
+}
+
+impl Message {
+    /// The page a row asked to open; the app opens it instead of routing the message.
+    pub fn opened(&self) -> Option<&Page> {
+        use crate::library::Message as List;
+        match self {
+            Message::Home(home::Message::Open(page))
+            | Message::Albums(List::Open(page))
+            | Message::Artists(List::Open(page))
+            | Message::Songs(List::Open(page))
+            | Message::Playlists(List::Open(page))
+            | Message::Search(search::Message::Open(page))
+            | Message::Album(album::Message::Open(page))
+            | Message::Artist(artist::Message::Open(page))
+            | Message::Playlist(List::Open(page)) => Some(page),
+            Message::Favourites(message) => message.opened(),
+            _ => None,
+        }
+    }
+}
+
+impl Content {
+    /// `key` names this content among the others of the account, for its subscriptions.
+    pub fn section(section: Section, account: AccountId, key: u64) -> Self {
+        match section {
+            Section::Home => Content::Home(home::Home::new(account, key)),
+            Section::Albums => {
+                Content::Albums(LibraryList::new(albums::Albums::default(), account, key))
+            }
+            Section::Artists => {
+                Content::Artists(LibraryList::new(artists::Artists::default(), account, key))
+            }
+            Section::Songs => {
+                Content::Songs(LibraryList::new(songs::Songs::default(), account, key))
+            }
+            Section::Playlists => Content::Playlists(LibraryList::new(
+                playlists::Playlists::default(),
+                account,
+                key,
+            )),
+            Section::Favourites => Content::Favourites(favourites::Favourites::new(account, key)),
+            Section::Downloads => Content::Downloads,
+            Section::Account => Content::Account,
+        }
+    }
+
+    pub fn page(page: Page, account: AccountId, key: u64) -> Self {
+        match page {
+            Page::Album(id) => Content::Album(album::AlbumPage::new(id, account, key)),
+            Page::Artist(id) => Content::Artist(artist::ArtistPage::new(id, account, key)),
+            Page::Playlist { id, name } => {
+                Content::Playlist(playlist::PlaylistPage::new(id, name, account, key))
+            }
+        }
+    }
+
+    pub fn is_search(&self) -> bool {
+        matches!(self, Content::Search(_))
+    }
+
+    pub fn update(&mut self, message: Message, services: &Services) -> Task<Message> {
+        match (self, message) {
+            (Content::Home(screen), Message::Home(m)) => {
+                screen.update(m, services).map(Message::Home)
+            }
+            (Content::Albums(screen), Message::Albums(m)) => {
+                screen.update(m, services).map(Message::Albums)
+            }
+            (Content::Artists(screen), Message::Artists(m)) => {
+                screen.update(m, services).map(Message::Artists)
+            }
+            (Content::Songs(screen), Message::Songs(m)) => {
+                screen.update(m, services).map(Message::Songs)
+            }
+            (Content::Playlists(screen), Message::Playlists(m)) => {
+                screen.update(m, services).map(Message::Playlists)
+            }
+            (Content::Favourites(screen), Message::Favourites(m)) => {
+                screen.update(m, services).map(Message::Favourites)
+            }
+            (Content::Search(screen), Message::Search(m)) => {
+                screen.update(m, services).map(Message::Search)
+            }
+            (Content::Album(screen), Message::Album(m)) => {
+                screen.update(m, services).map(Message::Album)
+            }
+            (Content::Artist(screen), Message::Artist(m)) => {
+                screen.update(m, services).map(Message::Artist)
+            }
+            (Content::Playlist(screen), Message::Playlist(m)) => {
+                screen.list.update(m, services).map(Message::Playlist)
+            }
+            _ => Task::none(),
+        }
+    }
+
+    pub fn view(&self) -> Element<'_, Message> {
+        match self {
+            Content::Home(screen) => screen.view().map(Message::Home),
+            Content::Albums(screen) => screen.view().map(Message::Albums),
+            Content::Artists(screen) => screen.view().map(Message::Artists),
+            Content::Songs(screen) => screen.view().map(Message::Songs),
+            Content::Playlists(screen) => screen.view().map(Message::Playlists),
+            Content::Favourites(screen) => screen.view().map(Message::Favourites),
+            Content::Search(screen) => screen.view().map(Message::Search),
+            Content::Album(screen) => screen.view().map(Message::Album),
+            Content::Artist(screen) => screen.view().map(Message::Artist),
+            Content::Playlist(screen) => screen.view().map(Message::Playlist),
+            Content::Downloads | Content::Account => center(text("Nothing here yet.")).into(),
+        }
+    }
+
+    pub fn subscription(&self, services: &Services) -> Subscription<Message> {
+        match self {
+            Content::Home(screen) => screen.subscription(services).map(Message::Home),
+            Content::Albums(screen) => screen.subscription(services).map(Message::Albums),
+            Content::Artists(screen) => screen.subscription(services).map(Message::Artists),
+            Content::Songs(screen) => screen.subscription(services).map(Message::Songs),
+            Content::Playlists(screen) => screen.subscription(services).map(Message::Playlists),
+            Content::Favourites(screen) => screen.subscription(services).map(Message::Favourites),
+            Content::Search(screen) => screen.subscription(services).map(Message::Search),
+            Content::Album(screen) => screen.subscription(services).map(Message::Album),
+            Content::Artist(screen) => screen.subscription(services).map(Message::Artist),
+            Content::Playlist(screen) => screen.list.subscription(services).map(Message::Playlist),
+            Content::Downloads | Content::Account => Subscription::none(),
+        }
+    }
+}

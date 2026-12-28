@@ -1,1 +1,200 @@
+//! One artist: their albums and a first batch of their songs.
 
+use iced::widget::{Space, column, container, row, scrollable, text};
+use iced::{Element, Fill, Subscription, Task};
+use lira_core::model::{AccountId, Track};
+use lira_core::store::Topic;
+use lira_core::store::library::ArtistDetail;
+
+use crate::app::watch;
+use crate::covers::CoverKey;
+use crate::library::{count_label, image_key, muted};
+use crate::navigation::Page;
+use crate::screen::albums;
+use crate::services::Services;
+use crate::widget::cover::{self, Covers, cover};
+use crate::widget::track_row::{self, track_row};
+
+const COVER: f32 = 120.0;
+const COVER_SIZE: u32 = 2 * COVER as u32;
+/// Songs listed on the page; the rest are reached through the artist's albums.
+const MAX_SONGS: usize = 100;
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    Changed,
+    Loaded(Result<Option<ArtistDetail>, String>),
+    Cover(cover::Loaded),
+    Open(Page),
+}
+
+enum Load {
+    Loading,
+    Loaded(ArtistDetail),
+    Missing,
+    Failed(String),
+}
+
+pub struct ArtistPage {
+    account: AccountId,
+    key: u64,
+    id: String,
+    load: Load,
+    covers: Covers,
+}
+
+impl ArtistPage {
+    pub fn new(id: String, account: AccountId, key: u64) -> Self {
+        Self {
+            account,
+            key,
+            id,
+            load: Load::Loading,
+            covers: Covers::default(),
+        }
+    }
+
+    pub fn update(&mut self, message: Message, services: &Services) -> Task<Message> {
+        match message {
+            Message::Changed => {
+                let (store, account, id) = (services.store.clone(), self.account, self.id.clone());
+                Task::perform(
+                    async move { store.artist_detail(account, &id).await },
+                    |result| Message::Loaded(result.map_err(|e| e.to_string())),
+                )
+            }
+            Message::Loaded(result) => {
+                self.load = match result {
+                    Ok(Some(detail)) => Load::Loaded(detail),
+                    Ok(None) => Load::Missing,
+                    Err(error) => Load::Failed(error),
+                };
+                let keys = match &self.load {
+                    Load::Loaded(detail) => cover_keys(detail),
+                    _ => Vec::new(),
+                };
+                self.covers.show(keys, &services.covers).map(Message::Cover)
+            }
+            Message::Cover(loaded) => {
+                self.covers.loaded(loaded);
+                Task::none()
+            }
+            Message::Open(_) => Task::none(),
+        }
+    }
+
+    pub fn view(&self) -> Element<'_, Message> {
+        let detail = match &self.load {
+            Load::Loading => return Space::new().into(),
+            Load::Missing => {
+                return container(text("This artist is no longer in your library."))
+                    .center(Fill)
+                    .into();
+            }
+            Load::Failed(error) => return text(error).style(text::danger).into(),
+            Load::Loaded(detail) => detail,
+        };
+        let artist = &detail.artist;
+        let handle = header_cover(detail).and_then(|key| self.covers.get(&key));
+        let header = row![
+            cover(handle, COVER, 1.0),
+            column![
+                text(&artist.name).size(28),
+                text(count_label(detail.albums.len() as i64, "album", "albums")).style(muted),
+            ]
+            .spacing(6),
+        ]
+        .spacing(20);
+
+        let mut content = column![header].spacing(16).padding(16);
+        if !detail.albums.is_empty() {
+            content = content
+                .push(text("Albums").size(20))
+                .push(column(detail.albums.iter().map(|album| {
+                    let handle = albums::row_cover_key(album).and_then(|key| self.covers.get(&key));
+                    albums::row(album, handle).map(Message::Open)
+                })));
+        }
+        let songs = shown_tracks(detail);
+        if !songs.is_empty() {
+            let title = if songs.len() < detail.tracks.len() {
+                format!("Songs (first {} of {})", songs.len(), detail.tracks.len())
+            } else {
+                "Songs".to_string()
+            };
+            content = content
+                .push(text(title).size(20))
+                .push(column(songs.iter().map(|track| {
+                    let handle = track_row::cover_key(track).and_then(|key| self.covers.get(&key));
+                    track_row(track, true, None).cover(handle).into()
+                })));
+        }
+        scrollable(content).width(Fill).height(Fill).into()
+    }
+
+    pub fn subscription(&self, services: &Services) -> Subscription<Message> {
+        watch(
+            ("artist", self.account, self.key),
+            services.store.changes(Topic::Library),
+        )
+        .map(|_| Message::Changed)
+    }
+}
+
+fn shown_tracks(detail: &ArtistDetail) -> &[Track] {
+    &detail.tracks[..detail.tracks.len().min(MAX_SONGS)]
+}
+
+fn header_cover(detail: &ArtistDetail) -> Option<CoverKey> {
+    image_key(
+        &detail.artist.id,
+        detail.artist.image_tag.as_deref(),
+        COVER_SIZE,
+    )
+}
+
+/// The covers the page shows: the artist's, each album's and each listed song's.
+fn cover_keys(detail: &ArtistDetail) -> Vec<CoverKey> {
+    header_cover(detail)
+        .into_iter()
+        .chain(detail.albums.iter().filter_map(albums::row_cover_key))
+        .chain(shown_tracks(detail).iter().filter_map(track_row::cover_key))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::screen::albums::test_album;
+    use crate::screen::songs::test_track;
+    use lira_core::model::Artist;
+
+    fn detail(tracks: usize) -> ArtistDetail {
+        ArtistDetail {
+            artist: Artist {
+                id: "r1".into(),
+                name: "Radiohead".into(),
+                sort_name: "radiohead".into(),
+                image_tag: Some("t".into()),
+                is_favorite: false,
+            },
+            albums: vec![test_album("a1", "OK Computer")],
+            tracks: (0..tracks)
+                .map(|i| test_track(&format!("t{i}"), "Song"))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn only_the_first_songs_are_listed() {
+        assert_eq!(shown_tracks(&detail(3)).len(), 3);
+        assert_eq!(shown_tracks(&detail(MAX_SONGS + 50)).len(), MAX_SONGS);
+    }
+
+    #[test]
+    fn the_page_asks_for_the_covers_it_shows() {
+        let keys = cover_keys(&detail(2));
+        assert_eq!(keys[0], CoverKey::new("r1", "t", COVER_SIZE));
+        assert_eq!(keys.len(), 1 + 1 + 2);
+    }
+}

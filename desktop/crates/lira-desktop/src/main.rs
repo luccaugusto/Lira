@@ -1,15 +1,19 @@
 mod app;
+mod content;
 mod covers;
-mod demo;
+mod jellyfin;
+mod library;
 mod message;
 mod mpris;
 mod mpv;
+mod navigation;
 mod network;
 mod player_bar;
 mod queue_panel;
 mod screen;
 mod secrets;
 mod services;
+mod syncing;
 mod theme;
 mod widget;
 
@@ -20,9 +24,6 @@ use crate::secrets::Secrets;
 use crate::services::Services;
 
 fn main() -> anyhow::Result<()> {
-    if std::env::args().any(|arg| arg == "--demo-list") {
-        return Ok(demo::run()?);
-    }
     let dirs = directories::ProjectDirs::from("dev", "lira", "lira")
         .context("no home directory to keep Lira's data in")?;
     let data_dir = dirs.data_dir().to_path_buf();

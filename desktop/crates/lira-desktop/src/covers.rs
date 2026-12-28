@@ -105,7 +105,6 @@ impl CoverCache {
     }
 
     /// `~/.cache/lira/covers`.
-    #[expect(dead_code, reason = "the app's cover cache is built with it")]
     pub fn default_dir() -> Option<PathBuf> {
         directories::ProjectDirs::from("dev", "lira", "lira")
             .map(|dirs| dirs.cache_dir().join("covers"))

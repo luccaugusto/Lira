@@ -158,14 +158,6 @@ impl<T> Pages<T> {
         }
     }
 
-    pub fn layout(&self) -> Layout {
-        self.layout
-    }
-
-    pub fn viewport(&self) -> Viewport {
-        self.viewport
-    }
-
     pub fn get(&self, index: usize) -> Option<&T> {
         self.pages.get(&(index / PAGE_SIZE))?.get(index % PAGE_SIZE)
     }
@@ -217,10 +209,6 @@ impl<T> Pages<T> {
     }
 
     /// The load failed; the page is asked for again on the next scroll.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "library screens report failed queries")
-    )]
     pub fn failed(&mut self, load: LoadPage) {
         if load.generation == self.generation {
             self.requested.remove(&load.page);

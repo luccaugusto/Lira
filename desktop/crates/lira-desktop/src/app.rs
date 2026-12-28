@@ -23,17 +23,31 @@
 //! (signing out ends the shell before the sign-out task reports). The app matches such
 //! messages before routing by state and shows failures in [`App`]'s notice, which stays on
 //! top of every state until dismissed.
+//!
+//! **Content.** The shell shows a stack of [`Content`] entries: a section's list at the bottom
+//! and pages opened from rows above it. Each entry has an id, and its messages travel as
+//! `Message::Content(id, …)`, so a late answer reaches the entry it was asked by, or nothing
+//! if that entry is gone. A row's request to open a page is intercepted here before routing.
+//! Only the top entry subscribes; one that comes back to the top reloads itself.
 
 use std::hash::{Hash, Hasher};
 
-use iced::widget::{button, center, column, container, row, rule, text};
+use iced::widget::{
+    Id, button, center, column, container, operation, progress_bar, row, rule, text, text_input,
+};
 use iced::{Element, Fill, Subscription, Task, Theme, keyboard};
-use lira_core::model::Account;
+use lira_core::model::{Account, AccountId};
+use lira_core::sync::SyncStatus;
 use tokio::sync::watch as tokio_watch;
 
+use crate::content::{self, Content};
 use crate::message::Message;
-use crate::screen::{account, signin};
+use crate::navigation::{Navigation, Page};
+use crate::screen::{account, search, signin};
 use crate::services::Services;
+use crate::syncing;
+
+const SEARCH_ID: &str = "search";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
@@ -78,6 +92,8 @@ pub struct App {
     theme: Theme,
     state: State,
     notice: Option<String>,
+    sync: SyncStatus,
+    sync_error: Option<String>,
 }
 
 enum State {
@@ -87,20 +103,79 @@ enum State {
     SignedIn(Shell),
 }
 
-/// The signed-in layout: sidebar and content.
+/// The signed-in layout: sidebar, search field and content.
 struct Shell {
     account: Account,
     section: Section,
+    search: String,
+    nav: Navigation<Entry>,
+    next_id: u64,
     account_screen: account::AccountScreen,
+}
+
+struct Entry {
+    id: u64,
+    content: Content,
 }
 
 impl Shell {
     fn new(account: Account, services: &Services) -> Self {
+        let root = Entry {
+            id: 0,
+            content: Content::section(Section::Home, account.id, 0),
+        };
         Self {
             account,
             section: Section::Home,
+            search: String::new(),
+            nav: Navigation::new(root),
+            next_id: 1,
             account_screen: account::AccountScreen::new(services),
         }
+    }
+
+    fn entry(&mut self, make: impl FnOnce(AccountId, u64) -> Content) -> Entry {
+        let id = self.next_id;
+        self.next_id += 1;
+        Entry {
+            id,
+            content: make(self.account.id, id),
+        }
+    }
+
+    fn select(&mut self, section: Section) {
+        self.section = section;
+        self.search.clear();
+        let root = self.entry(|account, key| Content::section(section, account, key));
+        self.nav.reset(root);
+    }
+
+    fn open(&mut self, page: Page) {
+        let entry = self.entry(|account, key| Content::page(page, account, key));
+        self.nav.push(entry);
+    }
+
+    /// The search field changed: shows the search results, or leaves them when it is cleared.
+    fn search_input(&mut self, input: String) -> Option<(u64, content::Message)> {
+        self.search = input.clone();
+        let searching = self.nav.any(|entry| entry.content.is_search());
+        if input.trim().is_empty() {
+            if self.nav.current().content.is_search() {
+                self.nav.back();
+            }
+        } else if searching {
+            while !self.nav.current().content.is_search() && self.nav.back() {}
+        } else {
+            let entry = self.entry(|account, key| {
+                Content::Search(search::Search::new(input.clone(), account, key))
+            });
+            self.nav.push(entry);
+        }
+        let id = self.nav.get_mut(|entry| entry.content.is_search())?.id;
+        Some((
+            id,
+            content::Message::Search(search::Message::QueryChanged(input)),
+        ))
     }
 }
 
@@ -115,6 +190,8 @@ impl App {
             theme: crate::theme::theme(dark),
             state: State::Starting,
             notice: None,
+            sync: SyncStatus::Idle,
+            sync_error: None,
         };
         (app, restore)
     }
@@ -130,20 +207,60 @@ impl App {
                     tracing::error!("couldn't restore the session: {error}");
                     None
                 });
-                self.show(account);
-                Task::none()
+                self.show(account)
             }
             Message::AccountChanged(account) => {
-                if !matches!(self.state, State::Starting) {
-                    self.show(account);
+                if matches!(self.state, State::Starting) {
+                    Task::none()
+                } else {
+                    self.show(account)
                 }
-                Task::none()
             }
             Message::Navigate(section) => {
                 if let State::SignedIn(shell) = &mut self.state {
-                    shell.section = section;
+                    shell.select(section);
                 }
                 Task::none()
+            }
+            Message::Back => {
+                if let State::SignedIn(shell) = &mut self.state {
+                    shell.nav.back();
+                    if !shell.nav.any(|entry| entry.content.is_search()) {
+                        shell.search.clear();
+                    }
+                }
+                Task::none()
+            }
+            Message::SearchInput(input) => match &mut self.state {
+                State::SignedIn(shell) => match shell.search_input(input) {
+                    Some((id, message)) => self.route(id, message),
+                    None => Task::none(),
+                },
+                _ => Task::none(),
+            },
+            Message::FocusSearch => match self.state {
+                State::SignedIn(_) => operation::focus(Id::new(SEARCH_ID)),
+                _ => Task::none(),
+            },
+            Message::SyncNow => request_sync(&self.services),
+            Message::SyncStatus(status) => {
+                self.sync_error = syncing::failure(&status);
+                self.sync = status;
+                Task::none()
+            }
+            Message::DismissSyncError => {
+                self.sync_error = None;
+                Task::none()
+            }
+            Message::Content(id, message) => {
+                let State::SignedIn(shell) = &mut self.state else {
+                    return Task::none();
+                };
+                if let Some(page) = message.opened() {
+                    shell.open(page.clone());
+                    return Task::none();
+                }
+                self.route(id, message)
             }
             Message::Quit => iced::exit(),
             Message::DismissNotice => {
@@ -175,16 +292,40 @@ impl App {
         }
     }
 
+    /// Sends `message` to the entry `id` if the shell still has it.
+    fn route(&mut self, id: u64, message: content::Message) -> Task<Message> {
+        let State::SignedIn(shell) = &mut self.state else {
+            return Task::none();
+        };
+        match shell.nav.get_mut(|entry| entry.id == id) {
+            Some(entry) => entry
+                .content
+                .update(message, &self.services)
+                .map(move |message| Message::Content(id, message)),
+            None => Task::none(),
+        }
+    }
+
     /// Switches between the sign-in screen and the shell, keeping the shell when only the
-    /// account's details changed.
-    fn show(&mut self, account: Option<Account>) {
+    /// account's details changed. A new shell starts syncing its account.
+    fn show(&mut self, account: Option<Account>) -> Task<Message> {
         match (account, &mut self.state) {
             (Some(account), State::SignedIn(shell)) if shell.account.id == account.id => {
                 shell.account = account;
+                Task::none()
             }
-            (Some(account), _) => self.state = State::SignedIn(Shell::new(account, &self.services)),
-            (None, State::SignedOut(_)) => {}
-            (None, _) => self.state = State::SignedOut(signin::SignIn::new()),
+            (Some(account), _) => {
+                self.state = State::SignedIn(Shell::new(account.clone(), &self.services));
+                let services = self.services.clone();
+                Task::future(async move { services.start_sync(&account) }).discard()
+            }
+            (None, State::SignedOut(_)) => Task::none(),
+            (None, _) => {
+                self.state = State::SignedOut(signin::SignIn::new());
+                self.sync = SyncStatus::Idle;
+                self.sync_error = None;
+                Task::none()
+            }
         }
     }
 
@@ -192,44 +333,76 @@ impl App {
         let content = match &self.state {
             State::Starting => center(text("Lira").size(28)).into(),
             State::SignedOut(screen) => screen.view().map(Message::SignIn),
-            State::SignedIn(shell) => shell_view(shell),
+            State::SignedIn(shell) => shell_view(shell, &self.sync),
         };
-        let Some(notice) = &self.notice else {
-            return content;
-        };
-        let banner = container(
-            row![
-                text(notice).style(text::danger).width(Fill),
-                button(text("Dismiss"))
-                    .on_press(Message::DismissNotice)
-                    .style(button::text),
-            ]
-            .spacing(8)
-            .padding(8),
-        )
-        .style(container::bordered_box);
-        column![banner, content].into()
+        let mut banners = column![];
+        if let Some(notice) = &self.notice {
+            banners = banners.push(banner(notice, "Dismiss", Message::DismissNotice));
+        }
+        if let (Some(error), State::SignedIn(_)) = (&self.sync_error, &self.state) {
+            banners = banners.push(banner(error, "Dismiss", Message::DismissSyncError));
+        }
+        column![banners, content].into()
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        let quit = keyboard::listen().filter_map(|event| match event {
-            keyboard::Event::KeyPressed { key, modifiers, .. }
-                if modifiers.command() && key.as_ref() == keyboard::Key::Character("q") =>
-            {
-                Some(Message::Quit)
+        let keys = keyboard::listen().filter_map(|event| {
+            let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
+                return None;
+            };
+            match key.as_ref() {
+                keyboard::Key::Character("q") if modifiers.command() => Some(Message::Quit),
+                keyboard::Key::Character("f") if modifiers.command() => Some(Message::FocusSearch),
+                keyboard::Key::Named(keyboard::key::Named::F5) => Some(Message::SyncNow),
+                _ => None,
             }
-            _ => None,
         });
         // Not before the restore finishes, so the initial "nobody" cannot flash the sign-in.
         let account = match self.state {
             State::Starting => Subscription::none(),
             _ => watch("account", self.services.session.account()).map(Message::AccountChanged),
         };
-        Subscription::batch([quit, account])
+        let shell = match &self.state {
+            State::SignedIn(shell) => Subscription::batch([
+                watch("sync", self.services.sync.status()).map(Message::SyncStatus),
+                shell
+                    .account_screen
+                    .subscription(&self.services)
+                    .map(Message::Account),
+                {
+                    let entry = shell.nav.current();
+                    let id = entry.id;
+                    entry
+                        .content
+                        .subscription(&self.services)
+                        .map(move |message| Message::Content(id, message))
+                },
+            ]),
+            _ => Subscription::none(),
+        };
+        Subscription::batch([keys, account, shell])
     }
 }
 
-fn shell_view(shell: &Shell) -> Element<'_, Message> {
+fn request_sync(services: &Services) -> Task<Message> {
+    let services = services.clone();
+    Task::future(async move { services.request_sync() }).discard()
+}
+
+fn banner<'a>(message: &'a str, action: &'a str, on_press: Message) -> Element<'a, Message> {
+    container(
+        row![
+            text(message).style(text::danger).width(Fill),
+            button(text(action)).on_press(on_press).style(button::text),
+        ]
+        .spacing(8)
+        .padding(8),
+    )
+    .style(container::bordered_box)
+    .into()
+}
+
+fn shell_view<'a>(shell: &'a Shell, sync: &SyncStatus) -> Element<'a, Message> {
     let entries = Section::ALL.iter().map(|&section| {
         let style = if section == shell.section {
             button::primary
@@ -250,20 +423,49 @@ fn shell_view(shell: &Shell) -> Element<'_, Message> {
     .width(180)
     .height(Fill);
 
-    let content: Element<'_, Message> = match shell.section {
-        Section::Account => shell
+    let entry = shell.nav.current();
+    let content: Element<'a, Message> = match &entry.content {
+        Content::Account => shell
             .account_screen
             .view(&shell.account)
             .map(Message::Account),
-        _ => center(text("Nothing here yet.")).into(),
+        content => {
+            let id = entry.id;
+            content
+                .view()
+                .map(move |message| Message::Content(id, message))
+        }
     };
 
-    row![
-        sidebar,
-        rule::vertical(1),
-        container(content).width(Fill).height(Fill)
-    ]
-    .into()
+    let mut top = row![].spacing(8).padding(8);
+    if shell.nav.can_go_back() {
+        top = top.push(
+            button(text("Back"))
+                .on_press(Message::Back)
+                .style(button::secondary),
+        );
+    }
+    top = top.push(
+        text_input("Search", &shell.search)
+            .id(Id::new(SEARCH_ID))
+            .on_input(Message::SearchInput)
+            .padding(8),
+    );
+
+    let mut main = column![top];
+    if let Some(progress) = syncing::first_sync(sync) {
+        main = main.push(
+            column![
+                text(progress.label).size(13),
+                progress_bar(0.0..=1.0, progress.fraction.unwrap_or(0.0)).girth(6),
+            ]
+            .spacing(4)
+            .padding([0, 12]),
+        );
+    }
+    main = main.push(container(content).width(Fill).height(Fill));
+
+    row![sidebar, rule::vertical(1), main.width(Fill)].into()
 }
 
 /// A subscription that emits `rx`'s current value, then every new one. `id` names the

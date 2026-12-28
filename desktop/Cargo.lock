@@ -2495,6 +2495,7 @@ dependencies = [
  "lira-jellyfin",
  "lru 0.19.2",
  "mpris-server",
+ "reqwest",
  "serde_json",
  "tempfile",
  "tokio",
