@@ -3,6 +3,7 @@
 
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use iced::widget::image::Handle;
@@ -171,7 +172,13 @@ async fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         tokio::fs::create_dir_all(dir).await?;
     }
-    let partial = path.with_extension("part");
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    // Unique per write, so two loads of the same cover never share a partial file.
+    let partial = path.with_extension(format!(
+        "{}-{}.part",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
     tokio::fs::write(&partial, bytes).await?;
     tokio::fs::rename(&partial, path).await
 }

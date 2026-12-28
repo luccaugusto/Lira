@@ -68,13 +68,16 @@ impl Layout {
     }
 
     /// The items at least partly inside a `width` × `height` viewport scrolled `offset` down.
+    /// The offset is clamped as the scrollable clamps it, which it does without reporting when
+    /// the content shrinks or the viewport grows.
     pub fn visible(&self, total: usize, width: f32, offset: f32, height: f32) -> Range<usize> {
         let columns = self.columns(width);
         let line = self.line_height();
         let lines = total.div_ceil(columns);
-        let first = ((offset.max(0.0) / line).floor() as usize).min(lines);
-        let end =
-            (((offset.max(0.0) + height.max(0.0)) / line).ceil() as usize).clamp(first, lines);
+        let height = height.max(0.0);
+        let offset = offset.clamp(0.0, (self.content_height(total, width) - height).max(0.0));
+        let first = ((offset / line).floor() as usize).min(lines);
+        let end = (((offset + height) / line).ceil() as usize).clamp(first, lines);
         (first * columns).min(total)..(end * columns).min(total)
     }
 }
@@ -386,7 +389,17 @@ mod tests {
         assert_eq!(LIST.visible(30_000, 800.0, 10_000.0, 500.0), 200..210);
         assert_eq!(LIST.visible(5, 800.0, 0.0, 500.0), 0..5);
         assert_eq!(LIST.visible(0, 800.0, 0.0, 500.0), 0..0);
-        assert_eq!(LIST.visible(100, 800.0, 999_999.0, 500.0), 100..100);
+        assert_eq!(LIST.visible(100, 800.0, 999_999.0, 500.0), 90..100);
+    }
+
+    #[test]
+    fn an_offset_past_the_end_is_clamped_like_the_scrollable_does() {
+        // Scrolled to 500 in a 500 px window, then the window grew so all 20 rows fit.
+        assert_eq!(LIST.visible(20, 800.0, 500.0, 1400.0), 0..20);
+        assert_eq!(LIST.visible(20, 800.0, 500.0, 700.0), 6..20);
+        // 12 items in 5 columns are 3 lines, 630 px.
+        assert_eq!(GRID.visible(12, 800.0, 2000.0, 1000.0), 0..12);
+        assert_eq!(GRID.visible(30, 800.0, 2000.0, 500.0), 15..30);
     }
 
     #[test]
@@ -513,6 +526,18 @@ mod tests {
         pages.reset(150);
         assert_eq!(pages.get(PAGE_SIZE), None);
         assert_eq!(pages.get(0), Some(&1));
+    }
+
+    #[test]
+    fn reset_to_a_short_list_while_scrolled_far_shows_it_from_the_top() {
+        let mut pages = Pages::<u32>::new(LIST);
+        pages.reset(30_000);
+        pages.scrolled(viewport(100.0 * 200.0 * 50.0, 700.0));
+        assert_eq!(pages_of(&pages.reset(12)), vec![0]);
+        assert_eq!(pages.visible(), 0..12);
+        // Taller than the viewport, it shows its end.
+        pages.reset(20);
+        assert_eq!(pages.visible(), 6..20);
     }
 
     #[test]
