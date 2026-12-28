@@ -15,6 +15,21 @@ make repetitions  # list repeated Kotlin code (scripts/find-repetitions.py --hel
 
 The Makefile points Gradle at the JDK and SDK from the setup script, whatever `JAVA_HOME` your shell exports. Override with `make LIRA_JDK_DIR=… ANDROID_SDK_DIR=…`.
 
+## Desktop
+
+A Rust desktop client lives in `desktop/` (see [desktop/PLAN.md](desktop/PLAN.md)). It needs a Rust toolchain, `libmpv`, `libxkbcommon` and `fontconfig` (Arch: `mpv libxkbcommon fontconfig`; Debian: `libmpv-dev libxkbcommon-dev`). `vulkan-icd-loader` is optional; without it rendering falls back to software.
+
+```sh
+make desktop       # release build, binary at desktop/target/release/lira
+make desktop-run   # run a debug build
+make desktop-test  # fmt, clippy and tests
+```
+
+Install it one of two ways:
+
+- Arch: `cd desktop/packaging/arch && makepkg -si` builds and installs `lira-desktop-git` (binary, launcher entry and icon).
+- Any Linux: download `lira-desktop-<version>-x86_64-linux.tar.gz` from the latest GitHub Release, extract it, put `lira` on your `PATH`, copy `dev.lira.Lira.desktop` to `~/.local/share/applications/` and `dev.lira.Lira.png` to `~/.local/share/icons/hicolor/1024x1024/apps/`.
+
 ## Release signing
 
 Every push to `main` builds a signed APK and publishes it as a GitHub Release. The version is the next patch of the `major.minor` in `VERSION` (`0.1` → `v0.1.0`, `v0.1.1`, …); edit that file to move to a new line. To release an exact version, run the Release workflow by hand with a `version` input (`gh workflow run release.yml -f version=1.0.0`). A newer push cancels a release still in progress. The workflow needs these repository secrets:
