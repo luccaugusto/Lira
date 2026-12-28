@@ -6,7 +6,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::clock::Clock;
 use crate::model::{Account, AccountId, Track};
-use crate::playability::playable_slice;
+use crate::playability::{Playability, playable_slice};
 use crate::queue::{PlayQueue, QueueEntry, RepeatMode};
 use crate::report::PlayReporter;
 use crate::server::{AudioBackend, BackendEvent, EntryToken, Location, Locator, ReplayGain};
@@ -20,6 +20,9 @@ pub struct CoordinatorDeps {
     pub clock: Arc<dyn Clock>,
     /// The signed-in account; each account has its own saved queue.
     pub account: watch::Receiver<Option<Account>>,
+    /// Which songs can play now. Songs that can't are left out of plays and skipped in the queue; a song that fails
+    /// to load while offline skips to the next one that can play.
+    pub playability: watch::Receiver<Playability>,
 }
 
 #[derive(Debug, Clone)]
@@ -213,6 +216,10 @@ pub struct PlaybackCoordinator {
     clock: Arc<dyn Clock>,
     account_rx: watch::Receiver<Option<Account>>,
     account: Option<AccountId>,
+    playability_rx: watch::Receiver<Playability>,
+    playability: Playability,
+    /// The current song failed to load and nothing has loaded since.
+    failed: bool,
     rng: StdRng,
     queue: Arc<PlayQueue<Track>>,
     /// The entry the backend plays; `None` while it is idle.
@@ -251,6 +258,8 @@ impl PlaybackCoordinator {
     ) -> PlaybackHandle {
         let (commands, commands_rx) = mpsc::unbounded_channel();
         let (state, state_rx) = watch::channel(PlaybackState::default());
+        let mut playability_rx = deps.playability;
+        let playability = playability_rx.borrow_and_update().clone();
         let coordinator = Self {
             backend: Box::new(backend),
             locator: deps.locator,
@@ -259,6 +268,9 @@ impl PlaybackCoordinator {
             clock: deps.clock,
             account_rx: deps.account,
             account: None,
+            playability_rx,
+            playability,
+            failed: false,
             rng: rand::make_rng(),
             queue: Arc::default(),
             loaded: None,
@@ -288,6 +300,7 @@ impl PlaybackCoordinator {
         self.switch_account().await;
         self.publish();
         let mut account_open = true;
+        let mut playability_open = true;
         let mut events_open = true;
         let mut finished = None;
         loop {
@@ -297,6 +310,10 @@ impl PlaybackCoordinator {
                 changed = self.account_rx.changed(), if account_open => match changed {
                     Ok(()) => self.switch_account().await,
                     Err(_) => account_open = false,
+                },
+                changed = self.playability_rx.changed(), if playability_open => match changed {
+                    Ok(()) => self.playability_changed().await,
+                    Err(_) => playability_open = false,
                 },
                 event = events.recv(), if events_open => match event {
                     Some(event) => self.on_event(event).await,
@@ -339,9 +356,8 @@ impl PlaybackCoordinator {
                 source_name,
                 shuffle,
             } => {
-                let locator = self.locator.clone();
                 let Some((tracks, start)) =
-                    playable_slice(tracks, start_index, |t| locator.locate(t).is_some())
+                    playable_slice(tracks, start_index, |t| self.locatable(t))
                 else {
                     return;
                 };
@@ -357,7 +373,7 @@ impl PlaybackCoordinator {
             Command::AddToQueue(tracks) => {
                 let tracks: Vec<Track> = tracks
                     .into_iter()
-                    .filter(|t| self.locator.locate(t).is_some())
+                    .filter(|t| self.locatable(t))
                     .collect();
                 if tracks.is_empty() {
                     return;
@@ -495,8 +511,37 @@ impl PlaybackCoordinator {
                 self.unload();
                 self.paused = true;
                 self.error = Some(reason);
+                self.failed = true;
+                if self.playability.is_offline() {
+                    self.skip_failed().await;
+                }
             }
         }
+    }
+
+    async fn playability_changed(&mut self) {
+        self.playability = self.playability_rx.borrow_and_update().clone();
+        if self.failed && self.playability.is_offline() {
+            self.skip_failed().await;
+        }
+        self.sync_next(false);
+    }
+
+    /// The current song failed to load while offline: plays the next song that can, as if the ones between weren't
+    /// queued.
+    async fn skip_failed(&mut self) {
+        self.failed = false;
+        let current = self.current_uid();
+        let Some(uid) = self
+            .following()
+            .map(|e| e.uid)
+            .filter(|uid| Some(*uid) != current)
+        else {
+            return;
+        };
+        self.queue = Arc::new(self.queue.move_to(uid));
+        self.load_current(0, false);
+        self.save_queue().await;
     }
 
     /// The backend moved on to the preloaded entry `token`, which may have been replaced since.
@@ -545,6 +590,7 @@ impl PlaybackCoordinator {
         self.duration_ms = None;
         self.paused = true;
         self.error = None;
+        self.failed = false;
         self.account = account;
         if let Some(account) = account {
             self.restore(account).await;
@@ -632,6 +678,7 @@ impl PlaybackCoordinator {
         self.duration_ms = self.current_duration();
         self.paused = paused;
         self.error = None;
+        self.failed = false;
     }
 
     /// Tells the backend which entry follows the current one, unless it already has it and `force` is off.
@@ -828,7 +875,7 @@ impl PlaybackCoordinator {
     }
 
     fn locatable(&self, track: &Track) -> bool {
-        self.locator.locate(track).is_some()
+        self.playability.is_playable(&track.id) && self.locator.locate(track).is_some()
     }
 
     fn fresh_token(&mut self) -> EntryToken {
@@ -959,6 +1006,7 @@ mod tests {
         clock: Arc<FakeClock>,
         account: watch::Sender<Option<Account>>,
         online: watch::Sender<bool>,
+        playability: watch::Sender<Playability>,
         store: Store,
     }
 
@@ -985,6 +1033,7 @@ mod tests {
             let clock = Arc::new(FakeClock::new(0));
             let account_tx = watch::channel(Some(account)).0;
             let online = watch::channel(true).0;
+            let playability = watch::channel(Playability::default()).0;
             let account = account_tx.subscribe();
             let reporter = PlayReporter::spawn(
                 reports.clone(),
@@ -1001,6 +1050,7 @@ mod tests {
                 reporter,
                 clock: clock.clone(),
                 account,
+                playability: playability.subscribe(),
             };
             let handle =
                 PlaybackCoordinator::spawn(RecordingBackend(calls.clone()), events_rx, deps);
@@ -1013,8 +1063,16 @@ mod tests {
                 clock,
                 account: account_tx,
                 online,
+                playability,
                 store,
             }
+        }
+
+        /// Turns offline with only `downloaded` playable.
+        async fn go_offline(&self, downloaded: &[&str]) {
+            let downloaded = downloaded.iter().map(|s| s.to_string());
+            self.playability.send_replace(Playability::new(false, downloaded));
+            self.handle.settled().await;
         }
 
         fn take_calls(&self) -> Vec<Call> {
@@ -1497,6 +1555,109 @@ mod tests {
         let state = h.state();
         assert_eq!(state.error.as_deref(), Some("Can't play this song."));
         assert!(state.paused);
+    }
+
+    #[tokio::test]
+    async fn offline_a_play_queues_only_the_downloaded_songs() {
+        let h = Harness::new().await;
+        h.go_offline(&["s1", "s3"]).await;
+
+        h.handle.play(album(), Some(0), "Album");
+        h.handle.settled().await;
+        assert!(h.take_calls().is_empty());
+        assert_eq!(h.current(), None);
+
+        h.handle.play(album(), None, "Album");
+        h.handle.settled().await;
+        assert_eq!(songs(&h.take_calls()), ["load s1 next s3"]);
+        let queued: Vec<String> = h
+            .state()
+            .queue
+            .flat()
+            .iter()
+            .map(|e| e.item.id.clone())
+            .collect();
+        assert_eq!(queued, ["s1", "s3"]);
+    }
+
+    #[tokio::test]
+    async fn offline_a_song_that_isnt_downloaded_isnt_added_to_the_queue() {
+        let h = Harness::new().await;
+        h.play_album(0).await;
+        h.go_offline(&["s0", "s1"]).await;
+        h.take_calls();
+
+        h.handle.add_to_queue(vec![track("x")]);
+        h.handle.settled().await;
+
+        assert!(h.take_calls().is_empty());
+        assert!(h.state().queue.added.is_empty());
+    }
+
+    #[tokio::test]
+    async fn going_offline_preloads_the_next_downloaded_song() {
+        let h = Harness::new().await;
+        h.play_album(0).await;
+
+        h.go_offline(&["s0", "s2"]).await;
+
+        assert_eq!(songs(&h.take_calls()), ["next s2"]);
+    }
+
+    #[tokio::test]
+    async fn a_song_that_fails_offline_skips_to_the_next_playable_one() {
+        let h = Harness::new().await;
+        let (token, _) = h.play_album(0).await;
+        h.go_offline(&["s0", "s3"]).await;
+        h.take_calls();
+
+        h.send(BackendEvent::Failed {
+            token,
+            reason: "Couldn't open the file.".into(),
+        })
+        .await;
+
+        assert_eq!(songs(&h.take_calls()), ["Stop", "load s3 next -"]);
+        assert_eq!(h.current().as_deref(), Some("s3"));
+        let state = h.state();
+        assert_eq!(state.error, None);
+        assert!(!state.paused);
+    }
+
+    #[tokio::test]
+    async fn a_song_that_failed_online_skips_once_the_app_turns_out_to_be_offline() {
+        let h = Harness::new().await;
+        let (token, _) = h.play_album(0).await;
+        h.send(BackendEvent::Failed {
+            token,
+            reason: "Couldn't reach the server.".into(),
+        })
+        .await;
+        assert_eq!(songs(&h.take_calls()), ["Stop"]);
+        assert!(h.state().error.is_some());
+
+        h.go_offline(&["s2"]).await;
+
+        assert_eq!(songs(&h.take_calls()), ["load s2 next -"]);
+        assert_eq!(h.current().as_deref(), Some("s2"));
+        assert!(!h.state().paused);
+    }
+
+    #[tokio::test]
+    async fn a_song_that_fails_offline_with_nothing_else_to_play_keeps_its_error() {
+        let h = Harness::new().await;
+        let (token, _) = h.play_album(0).await;
+        h.go_offline(&["s0"]).await;
+        h.take_calls();
+
+        h.send(BackendEvent::Failed {
+            token,
+            reason: "Couldn't open the file.".into(),
+        })
+        .await;
+
+        assert_eq!(songs(&h.take_calls()), ["Stop"]);
+        assert_eq!(h.state().error.as_deref(), Some("Couldn't open the file."));
     }
 
     #[tokio::test]

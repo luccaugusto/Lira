@@ -5,6 +5,7 @@ use futures::future::BoxFuture;
 use iced::Element;
 use iced::widget::image::Handle;
 use lira_core::model::{AccountId, Track};
+use lira_core::playability::Playability;
 use lira_core::store::library::ListFilter;
 use lira_core::store::{Store, StoreError};
 
@@ -64,12 +65,21 @@ impl Source for Songs {
         index: usize,
         track: &'a Track,
         cover: Option<&'a Handle>,
+        playability: &Playability,
     ) -> Element<'a, Message> {
-        track_row(track, true, None)
+        track_row(track, playability.is_playable(&track.id), None)
             .cover(cover)
             .on_press(Message::Play(PlayFrom::Item(index)))
             .on_add_to_queue(Message::Playback(Playback::AddToQueue(vec![track.clone()])))
             .into()
+    }
+
+    fn downloaded_only(&self) -> Option<bool> {
+        Some(self.filter.downloaded_only)
+    }
+
+    fn set_downloaded_only(&mut self, on: bool) {
+        self.filter.downloaded_only = on;
     }
 
     /// A tap plays that song and the ones after it, up to [`SONGS_TO_QUEUE`].

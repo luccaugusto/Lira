@@ -4,7 +4,7 @@
 //! A screen with a paged list owns a [`LibraryList`] over a [`Source`]. The list re-counts and
 //! reloads its pages when the `Library` topic changes, at most once per [`RELOAD_INTERVAL`]
 //! (its subscription emits once on start, which is also how it first loads), and loads covers
-//! for the items in view.
+//! for the items in view. Lists whose source can filter show a "Downloaded" toggle above them.
 
 use std::fmt::Debug;
 use std::time::Duration;
@@ -12,9 +12,10 @@ use std::time::Duration;
 use futures::future::BoxFuture;
 use iced::widget::image::Handle;
 use iced::widget::scrollable::AbsoluteOffset;
-use iced::widget::{Id, button, center, column, container, operation, text};
+use iced::widget::{Id, button, center, column, container, operation, row, text};
 use iced::{Element, Fill, Subscription, Task, Theme};
 use lira_core::model::AccountId;
+use lira_core::playability::Playability;
 use lira_core::store::{Store, StoreError, Topic};
 
 use crate::app::throttled_watch;
@@ -72,7 +73,13 @@ pub trait Source: Clone + Send + Sync + 'static {
         index: usize,
         item: &'a Self::Item,
         cover: Option<&'a Handle>,
+        playability: &Playability,
     ) -> Element<'a, Message<Self::Item>>;
+    /// Whether only items with downloaded songs are listed; `None` for lists without that filter.
+    fn downloaded_only(&self) -> Option<bool> {
+        None
+    }
+    fn set_downloaded_only(&mut self, _on: bool) {}
     /// What playing the list from `from` plays, read from the database; `None` for lists that
     /// don't play.
     fn play(
@@ -109,6 +116,7 @@ pub enum Message<T> {
     PlayFailed(String),
     /// A change to what plays; the app handles it.
     Playback(Playback),
+    DownloadedOnly(bool),
 }
 
 pub struct LibraryList<S: Source> {
@@ -207,6 +215,20 @@ impl<S: Source> LibraryList<S> {
                 self.error = Some(error);
                 Task::none()
             }
+            Message::DownloadedOnly(on) => {
+                if self.source.downloaded_only() == Some(on) {
+                    return Task::none();
+                }
+                self.source.set_downloaded_only(on);
+                let top = AbsoluteOffset {
+                    x: None,
+                    y: Some(0.0),
+                };
+                Task::batch([
+                    self.apply(Message::Changed, store, covers),
+                    operation::scroll_to(self.scroll_id(), top),
+                ])
+            }
             Message::Open(_) | Message::Playback(_) => Task::none(),
         }
     }
@@ -235,30 +257,47 @@ impl<S: Source> LibraryList<S> {
         self.total
     }
 
-    pub fn view(&self) -> Element<'_, Message<S::Item>> {
-        if self.total == Some(0) && self.error.is_none() {
-            return center(text(self.source.empty())).into();
-        }
-        let list = virtual_list(
-            &self.pages,
-            |index, item| {
-                let handle = self
-                    .source
-                    .cover(item)
-                    .and_then(|key| self.covers.get(&key));
-                self.source.row(index, item, handle)
-            },
-            Message::Scrolled,
-        )
-        .id(self.scroll_id());
-        match &self.error {
-            Some(error) => column![
-                text(error).style(text::danger),
-                container(list).width(Fill).height(Fill)
-            ]
-            .spacing(8)
-            .into(),
-            None => list.into(),
+    /// The source, e.g. to carry its filter over to another list.
+    pub fn source(&self) -> &S {
+        &self.source
+    }
+
+    pub fn view<'a>(&'a self, playability: &'a Playability) -> Element<'a, Message<S::Item>> {
+        let downloaded_only = self.source.downloaded_only();
+        let body: Element<'a, Message<S::Item>> = if self.total == Some(0) && self.error.is_none() {
+            let empty = match downloaded_only {
+                Some(true) => "Nothing downloaded here yet.",
+                _ => self.source.empty(),
+            };
+            center(text(empty)).into()
+        } else {
+            let list = virtual_list(
+                &self.pages,
+                |index, item| {
+                    let handle = self
+                        .source
+                        .cover(item)
+                        .and_then(|key| self.covers.get(&key));
+                    self.source.row(index, item, handle, playability)
+                },
+                Message::Scrolled,
+            )
+            .id(self.scroll_id());
+            match &self.error {
+                Some(error) => column![
+                    text(error).style(text::danger),
+                    container(list).width(Fill).height(Fill)
+                ]
+                .spacing(8)
+                .into(),
+                None => list.into(),
+            }
+        };
+        match downloaded_only {
+            Some(on) => column![row![downloaded_toggle(on)].padding([4, 12]), body]
+                .spacing(4)
+                .into(),
+            None => body,
         }
     }
 
@@ -286,6 +325,19 @@ impl<S: Source> LibraryList<S> {
 /// `id` names the subscription, as for [`crate::app::watch`].
 pub fn library_changes<I: std::hash::Hash + 'static>(id: I, store: &Store) -> Subscription<()> {
     throttled_watch(id, store.changes(Topic::Library), RELOAD_INTERVAL).map(|_| ())
+}
+
+/// Shows only what has downloaded songs, i.e. what can play offline.
+fn downloaded_toggle<'a, T: 'a>(on: bool) -> Element<'a, Message<T>> {
+    let style = if on {
+        button::primary
+    } else {
+        button::secondary
+    };
+    button(text("Downloaded"))
+        .style(style)
+        .on_press(Message::DownloadedOnly(!on))
+        .into()
 }
 
 /// A cover key for an item's own image.
@@ -427,6 +479,29 @@ mod tests {
         let list = |key| LibraryList::new(crate::screen::songs::Songs::default(), 1, key);
         assert_eq!(list(3).scroll_id(), list(3).scroll_id());
         assert_ne!(list(3).scroll_id(), list(4).scroll_id());
+    }
+
+    #[tokio::test]
+    async fn the_downloaded_toggle_filters_the_list() {
+        let (store, account) = test_store().await;
+        let (_dir, covers) = test_covers();
+        let mut list = LibraryList::new(crate::screen::songs::Songs::default(), account, 1);
+        assert_eq!(list.source().downloaded_only(), Some(false));
+
+        let _ = list.apply(Message::DownloadedOnly(true), &store, &covers);
+
+        assert_eq!(list.source().downloaded_only(), Some(true));
+        assert_eq!(list.query, 1, "the list is counted again");
+    }
+
+    #[test]
+    fn lists_without_the_filter_have_no_toggle() {
+        let list = LibraryList::new(
+            crate::screen::playlist::PlaylistTracks { id: "p1".into() },
+            1,
+            1,
+        );
+        assert_eq!(list.source().downloaded_only(), None);
     }
 
     #[test]

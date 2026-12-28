@@ -4,6 +4,7 @@ use iced::widget::image::Handle;
 use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Element, Fill, Subscription, Task};
 use lira_core::model::{AccountId, Track};
+use lira_core::playability::Playability;
 use lira_core::store::Store;
 use lira_core::store::library::AlbumDetail;
 
@@ -99,7 +100,7 @@ impl AlbumPage {
         }
     }
 
-    pub fn view(&self) -> Element<'_, Message> {
+    pub fn view(&self, playability: &Playability) -> Element<'_, Message> {
         let detail = match &self.load {
             Load::Loading => return Space::new().into(),
             Load::Missing => return notice("This album is no longer in your library."),
@@ -141,7 +142,7 @@ impl AlbumPage {
         .spacing(20);
 
         let tracks = column(detail.tracks.iter().enumerate().map(|(index, track)| {
-            track_row(track, true, None)
+            track_row(track, playability.is_playable(&track.id), None)
                 .number(display_number(track, index))
                 .on_press(Message::Play(PlayFrom::Item(index)))
                 .on_add_to_queue(Message::Playback(Playback::AddToQueue(vec![track.clone()])))

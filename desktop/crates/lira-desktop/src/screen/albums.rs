@@ -6,6 +6,7 @@ use iced::widget::container;
 use iced::widget::image::Handle;
 use iced::{Element, Fill};
 use lira_core::model::{AccountId, Album};
+use lira_core::playability::Playability;
 use lira_core::store::library::ListFilter;
 use lira_core::store::{Store, StoreError};
 
@@ -64,8 +65,17 @@ impl Source for Albums {
         _index: usize,
         album: &'a Album,
         cover: Option<&'a Handle>,
+        _playability: &Playability,
     ) -> Element<'a, Message> {
         Element::from(container(cell(album, cover)).center_x(Fill)).map(Message::Open)
+    }
+
+    fn downloaded_only(&self) -> Option<bool> {
+        Some(self.filter.downloaded_only)
+    }
+
+    fn set_downloaded_only(&mut self, on: bool) {
+        self.filter.downloaded_only = on;
     }
 }
 

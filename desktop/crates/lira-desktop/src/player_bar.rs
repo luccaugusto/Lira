@@ -1,5 +1,5 @@
 //! The bar along the bottom of the window: the song playing now, its controls, the volume and
-//! the queue toggle.
+//! the queue toggle; and the strip above it while offline.
 
 use iced::widget::{button, column, container, row, slider, text};
 use iced::{Alignment, Element, Fill, Task};
@@ -15,6 +15,15 @@ use crate::widget::track_row::format_duration;
 const COVER: f32 = 56.0;
 /// Pixel size the bar's cover is fetched at: twice the shown size, for high-density screens.
 pub const COVER_SIZE: u32 = 2 * COVER as u32;
+
+/// Says the app is offline; shown above the bar.
+pub fn offline_strip<'a, M: 'a>() -> Element<'a, M> {
+    container(text("Offline: only downloaded songs can play").size(13).style(muted))
+        .center_x(Fill)
+        .padding(4)
+        .style(container::rounded_box)
+        .into()
+}
 
 #[derive(Debug, Clone)]
 pub enum Message {

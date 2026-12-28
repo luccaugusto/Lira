@@ -5,6 +5,7 @@ use futures::future::BoxFuture;
 use iced::Element;
 use iced::widget::image::Handle;
 use lira_core::model::{AccountId, Artist};
+use lira_core::playability::Playability;
 use lira_core::store::library::ListFilter;
 use lira_core::store::{Store, StoreError};
 
@@ -60,8 +61,17 @@ impl Source for Artists {
         _index: usize,
         artist: &'a Artist,
         cover: Option<&'a Handle>,
+        _playability: &Playability,
     ) -> Element<'a, Message> {
         row(artist, cover).map(Message::Open)
+    }
+
+    fn downloaded_only(&self) -> Option<bool> {
+        Some(self.filter.downloaded_only)
+    }
+
+    fn set_downloaded_only(&mut self, on: bool) {
+        self.filter.downloaded_only = on;
     }
 }
 

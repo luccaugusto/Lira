@@ -1,13 +1,16 @@
 //! The long-lived services every screen talks to, built once at start.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
 use lira_core::clock::SystemClock;
-use lira_core::history::PlayHistory;
+use lira_core::connectivity::Connectivity;
+use lira_core::history::{PlayHistory, PlayHistoryUploader};
 use lira_core::model::{Account, PlayReport, Track};
+use lira_core::playability::{self, Playability};
 use lira_core::playback::{CoordinatorDeps, PlaybackCoordinator, PlaybackHandle, PlaybackState};
 use lira_core::report::PlayReporter;
 use lira_core::server::{
@@ -17,7 +20,7 @@ use lira_core::session::{AddressLookup, SessionManager, SessionServer};
 use lira_core::store::Store;
 use lira_core::sync::{DEFAULT_SYNC_PERIOD, LibrarySync, SyncRunner};
 use lira_jellyfin::client::{DeviceInfo, JellyfinClient};
-use lira_jellyfin::connect::ServerLookup;
+use lira_jellyfin::connect::{JellyfinReachability, ServerLookup};
 use lira_jellyfin::library::JellyfinLibrarySource;
 use lira_jellyfin::play::JellyfinPlayServer;
 use tokio::sync::{mpsc, watch};
@@ -25,6 +28,7 @@ use tokio::sync::{mpsc, watch};
 use crate::covers::{CoverCache, CoverKey};
 use crate::jellyfin::{JellyfinCovers, SignedInSource};
 use crate::mpv::{MpvBackend, StartError};
+use crate::network::NetworkManagerMonitor;
 use crate::secrets::Secrets;
 use crate::widget::track_row;
 use crate::{mpris, player_bar};
@@ -43,6 +47,13 @@ pub struct Services {
     pub sync: Arc<SyncRunner>,
     library_source: Arc<SignedInSource>,
     pub client: JellyfinClient,
+    /// Which songs can play right now; also whether the app is offline.
+    pub playability: watch::Receiver<Playability>,
+    /// Ids of the signed-in account's downloaded songs.
+    #[allow(dead_code, reason = "downloads fill it in")]
+    downloaded: Arc<watch::Sender<HashSet<String>>>,
+    #[allow(dead_code, reason = "Wi-Fi-only downloads follow it")]
+    network: Arc<NetworkManagerMonitor>,
     /// `None` when the audio backend couldn't start; `playback_error` says why.
     pub playback: Option<PlaybackHandle>,
     pub playback_error: Option<String>,
@@ -90,9 +101,47 @@ impl Services {
                 })
             }));
         }
+        let network = Arc::new(NetworkManagerMonitor::start().await);
+        let connectivity = Arc::new(Connectivity::spawn(
+            network.as_ref(),
+            Arc::new(JellyfinReachability::new(client.clone())),
+            session.account(),
+            sync.status(),
+        ));
+        let downloaded = Arc::new(watch::channel(HashSet::new()).0);
+        let playability = playability::follow(connectivity.online(), downloaded.subscribe());
+
+        let play_server = Arc::new(SignedInPlayServer {
+            client: client.clone(),
+            account: session.account(),
+        });
+        let history = PlayHistory::new(store.clone(), play_server.clone());
+        let uploader = PlayHistoryUploader::spawn(
+            history.clone(),
+            session.account(),
+            connectivity.online(),
+        );
+        {
+            let connectivity = connectivity.clone();
+            sync.on_synced(move |account| {
+                connectivity.mark_reachable();
+                uploader.synced(account);
+                async {}
+            });
+        }
+
+        let playback = Playback {
+            server: play_server,
+            history,
+            online: connectivity.online(),
+            playability: playability.clone(),
+        };
         let (playback, playback_error) =
-            match start_playback(&store, &client, &session, &covers).await {
-                Ok(handle) => (Some(handle), None),
+            match start_playback(&store, &session, &covers, &client, playback).await {
+                Ok(handle) => {
+                    tokio::spawn(recheck_on_failure(connectivity, handle.state()));
+                    (Some(handle), None)
+                }
                 Err(error) => {
                     tracing::error!("playback is off: {error}");
                     (None, Some(error.to_string()))
@@ -105,6 +154,9 @@ impl Services {
             sync,
             library_source,
             client,
+            playability,
+            downloaded,
+            network,
             playback,
             playback_error,
         })
@@ -128,26 +180,29 @@ impl Services {
     }
 }
 
+/// What playback shares with the rest of the services.
+struct Playback {
+    server: Arc<SignedInPlayServer>,
+    history: PlayHistory,
+    online: watch::Receiver<bool>,
+    playability: watch::Receiver<Playability>,
+}
+
 async fn start_playback(
     store: &Store,
-    client: &JellyfinClient,
     session: &SessionManager,
     covers: &CoverCache,
+    client: &JellyfinClient,
+    playback: Playback,
 ) -> Result<PlaybackHandle, StartError> {
     let (events, events_rx) = mpsc::unbounded_channel();
     let backend = MpvBackend::new(events)?;
     let account = session.account();
-    let server = Arc::new(SignedInPlayServer {
-        client: client.clone(),
-        account: account.clone(),
-    });
-    // Always online until the app follows connectivity.
-    let online = watch::channel(true).1;
     let reporter = PlayReporter::spawn(
-        server.clone(),
-        PlayHistory::new(store.clone(), server),
+        playback.server,
+        playback.history,
         account.clone(),
-        online,
+        playback.online,
         Arc::new(SystemClock),
     );
     let handle = PlaybackCoordinator::spawn(
@@ -159,6 +214,7 @@ async fn start_playback(
             reporter,
             clock: Arc::new(SystemClock),
             account,
+            playability: playback.playability,
         },
     );
     let settings = PlaybackSettings::load(store).await;
@@ -250,6 +306,22 @@ fn parse_replay_gain(value: Option<&str>) -> ReplayGain {
         Some("off") => ReplayGain::Off,
         Some("track") => ReplayGain::Track,
         _ => ReplayGain::Album,
+    }
+}
+
+/// A song that fails to load may mean the server went away: checks it, so playback can carry on
+/// with downloaded songs if it did.
+async fn recheck_on_failure(
+    connectivity: Arc<Connectivity>,
+    mut state: watch::Receiver<PlaybackState>,
+) {
+    let mut failed = state.borrow_and_update().error.is_some();
+    while state.changed().await.is_ok() {
+        let now = state.borrow_and_update().error.is_some();
+        if now && !failed {
+            connectivity.recheck();
+        }
+        failed = now;
     }
 }
 

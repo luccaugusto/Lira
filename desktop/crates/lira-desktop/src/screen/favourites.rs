@@ -3,6 +3,7 @@
 use iced::widget::{button, column, row};
 use iced::{Element, Subscription, Task};
 use lira_core::model::AccountId;
+use lira_core::playability::Playability;
 use lira_core::store::library::ListFilter;
 
 use crate::library::LibraryList;
@@ -60,7 +61,7 @@ impl Favourites {
             account,
             key,
             tab: Tab::Songs,
-            list: list(Tab::Songs, account, key),
+            list: list(Tab::Songs, account, key, false),
         }
     }
 
@@ -68,8 +69,9 @@ impl Favourites {
         match (message, &mut self.list) {
             (Message::Tab(tab), _) => {
                 if tab != self.tab {
+                    let downloaded_only = self.downloaded_only();
                     self.tab = tab;
-                    self.list = list(tab, self.account, self.key);
+                    self.list = list(tab, self.account, self.key, downloaded_only);
                 }
                 Task::none()
             }
@@ -87,7 +89,16 @@ impl Favourites {
         }
     }
 
-    pub fn view(&self) -> Element<'_, Message> {
+    fn downloaded_only(&self) -> bool {
+        let filter = match &self.list {
+            List::Songs(screen) => screen.source().filter,
+            List::Albums(screen) => screen.source().filter,
+            List::Artists(screen) => screen.source().filter,
+        };
+        filter.downloaded_only
+    }
+
+    pub fn view<'a>(&'a self, playability: &'a Playability) -> Element<'a, Message> {
         let tabs = row(Tab::ALL.iter().map(|&tab| {
             let style = if tab == self.tab {
                 button::primary
@@ -102,9 +113,9 @@ impl Favourites {
         .spacing(8)
         .padding(12);
         let content = match &self.list {
-            List::Songs(screen) => screen.view().map(Message::Songs),
-            List::Albums(screen) => screen.view().map(Message::Albums),
-            List::Artists(screen) => screen.view().map(Message::Artists),
+            List::Songs(screen) => screen.view(playability).map(Message::Songs),
+            List::Albums(screen) => screen.view(playability).map(Message::Albums),
+            List::Artists(screen) => screen.view(playability).map(Message::Artists),
         };
         column![tabs, content].into()
     }
@@ -127,24 +138,16 @@ impl Favourites {
 }
 
 /// Each tab's list gets its own subscription key, so switching back to a tab loads it afresh.
-fn list(tab: Tab, account: AccountId, key: u64) -> List {
+fn list(tab: Tab, account: AccountId, key: u64, downloaded_only: bool) -> List {
     let key = key << 2 | tab as u64;
+    let filter = ListFilter {
+        downloaded_only,
+        ..FAVOURITES
+    };
     match tab {
-        Tab::Songs => List::Songs(LibraryList::new(
-            songs::Songs { filter: FAVOURITES },
-            account,
-            key,
-        )),
-        Tab::Albums => List::Albums(LibraryList::new(
-            albums::Albums { filter: FAVOURITES },
-            account,
-            key,
-        )),
-        Tab::Artists => List::Artists(LibraryList::new(
-            artists::Artists { filter: FAVOURITES },
-            account,
-            key,
-        )),
+        Tab::Songs => List::Songs(LibraryList::new(songs::Songs { filter }, account, key)),
+        Tab::Albums => List::Albums(LibraryList::new(albums::Albums { filter }, account, key)),
+        Tab::Artists => List::Artists(LibraryList::new(artists::Artists { filter }, account, key)),
     }
 }
 
