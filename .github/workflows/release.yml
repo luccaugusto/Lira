@@ -4,46 +4,44 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      version:
-        description: "Exact version to release, e.g. 1.0.0 (empty: next patch of VERSION)"
-        required: false
 
 permissions:
   contents: write
 
 concurrency:
   group: release
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+      released: ${{ steps.read.outputs.released }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: read
+        run: |
+          version="$(sed -n 's/^versionName=//p' app-android/version.properties | tr -d '[:space:]')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "::notice::v$version is already released; bump app-android/version.properties to release again"
+            echo "released=true" >> "$GITHUB_OUTPUT"
+          fi
+
   release:
+    needs: version
+    if: needs.version.outputs.released != 'true'
     runs-on: ubuntu-latest
     env:
+      VERSION: ${{ needs.version.outputs.version }}
       LIRA_STORE_PASSWORD: ${{ secrets.LIRA_STORE_PASSWORD }}
       LIRA_KEY_ALIAS: ${{ secrets.LIRA_KEY_ALIAS }}
       LIRA_KEY_PASSWORD: ${{ secrets.LIRA_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Pick version
-        env:
-          REQUESTED: ${{ inputs.version }}
-        run: |
-          if [ -n "$REQUESTED" ]; then
-            version="${REQUESTED#v}"
-          else
-            base="$(tr -d '[:space:]' < VERSION)"
-            last="$(git tag -l "v$base.*" | sed "s/^v$base\.//" | grep -E '^[0-9]+$' | sort -n | tail -1)"
-            version="$base.$(( ${last:--1} + 1 ))"
-          fi
-          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
-            echo "::error::v$version already exists"
-            exit 1
-          fi
-          echo "VERSION=$version" >> "$GITHUB_ENV"
 
       - uses: actions/setup-java@v6
         with:
@@ -64,9 +62,7 @@ jobs:
 
       - name: Build signed APK
         run: |
-          ./gradlew :shared:testAndroidHostTest :app-android:assembleRelease \
-            -Plira.versionName="$VERSION" \
-            -Plira.versionCode="${{ github.run_number }}"
+          ./gradlew :shared:testAndroidHostTest :app-android:assembleRelease
 
       - name: Publish GitHub release
         env:

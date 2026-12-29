@@ -6,6 +6,7 @@ members = ["crates/lira-core", "crates/lira-jellyfin", "crates/lira-desktop"]
 edition = "2024"
 version = "0.1.0"
 publish = false
+license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
 lira-core = { path = "crates/lira-core" }

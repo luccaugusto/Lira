@@ -1,0 +1,15 @@
+Lira is a music client for your own Jellyfin server. It needs a Jellyfin server and an account on it.
+
+<b>Features</b>
+<ul>
+<li>A queue that works like the big streaming apps: songs you add with "Add to queue" play first, then the rest of the album or playlist you started.</li>
+<li>Plain shuffle and repeat.</li>
+<li>Download albums and playlists for offline listening, on any network or on Wi-Fi only, in the original quality or converted by the server.</li>
+<li>Offline-first: every screen works without a connection, songs that aren't downloaded are greyed out, and a "Downloaded" filter shows what can be played.</li>
+<li>Fast local search, also offline.</li>
+<li>Browse artists, albums, playlists and favourites from your server.</li>
+<li>Play counts are sent to the server, and plays made offline are sent later with their real date.</li>
+<li>Notification, lock-screen, headset and Bluetooth controls.</li>
+</ul>
+
+Lira has no ads and no tracking. It only talks to the server you sign in to.
