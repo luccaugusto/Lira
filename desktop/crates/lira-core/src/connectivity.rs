@@ -74,7 +74,8 @@ impl Shared {
 
     fn set_up_without_check(&self) {
         self.epoch.fetch_add(1, Ordering::SeqCst);
-        self.server_up.send_if_modified(|current| !std::mem::replace(current, true));
+        self.server_up
+            .send_if_modified(|current| !std::mem::replace(current, true));
     }
 
     fn check_in_background(self: &Arc<Self>) {
@@ -347,7 +348,10 @@ mod tests {
             let mut rx = self.connectivity.online();
             let waited =
                 tokio::time::timeout(Duration::from_secs(2), rx.wait_for(|v| *v == online)).await;
-            assert!(waited.is_ok_and(|r| r.is_ok()), "online never became {online}");
+            assert!(
+                waited.is_ok_and(|r| r.is_ok()),
+                "online never became {online}"
+            );
         }
 
         async fn checked(&self, times: usize) {
@@ -451,7 +455,8 @@ mod tests {
         f.checked(1).await;
         f.set_server_down(true);
 
-        f.sync.send_replace(SyncStatus::Failed("Couldn't reach the server.".into()));
+        f.sync
+            .send_replace(SyncStatus::Failed("Couldn't reach the server.".into()));
 
         f.checked(2).await;
         f.becomes(false).await;

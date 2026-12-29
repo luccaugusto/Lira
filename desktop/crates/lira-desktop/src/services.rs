@@ -116,11 +116,8 @@ impl Services {
             account: session.account(),
         });
         let history = PlayHistory::new(store.clone(), play_server.clone());
-        let uploader = PlayHistoryUploader::spawn(
-            history.clone(),
-            session.account(),
-            connectivity.online(),
-        );
+        let uploader =
+            PlayHistoryUploader::spawn(history.clone(), session.account(), connectivity.online());
         {
             let connectivity = connectivity.clone();
             sync.on_synced(move |account| {

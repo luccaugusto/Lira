@@ -18,11 +18,15 @@ pub const COVER_SIZE: u32 = 2 * COVER as u32;
 
 /// Says the app is offline; shown above the bar.
 pub fn offline_strip<'a, M: 'a>() -> Element<'a, M> {
-    container(text("Offline: only downloaded songs can play").size(13).style(muted))
-        .center_x(Fill)
-        .padding(4)
-        .style(container::rounded_box)
-        .into()
+    container(
+        text("Offline: only downloaded songs can play")
+            .size(13)
+            .style(muted),
+    )
+    .center_x(Fill)
+    .padding(4)
+    .style(container::rounded_box)
+    .into()
 }
 
 #[derive(Debug, Clone)]

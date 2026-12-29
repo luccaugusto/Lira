@@ -231,7 +231,10 @@ impl ServerReachability for JellyfinReachability {
         if self.client.base_url().is_empty() {
             return false;
         }
-        let sent = self.client.request(Method::GET, "/System/Info/Public").send();
+        let sent = self
+            .client
+            .request(Method::GET, "/System/Info/Public")
+            .send();
         match tokio::time::timeout(REACHABILITY_TIMEOUT, sent).await {
             Ok(Ok(response)) => response.status().is_success(),
             _ => false,

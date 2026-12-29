@@ -328,7 +328,7 @@ pub fn library_changes<I: std::hash::Hash + 'static>(id: I, store: &Store) -> Su
 }
 
 /// Shows only what has downloaded songs, i.e. what can play offline.
-fn downloaded_toggle<'a, T: 'a>(on: bool) -> Element<'a, Message<T>> {
+fn downloaded_toggle<'a, T: Clone + 'a>(on: bool) -> Element<'a, Message<T>> {
     let style = if on {
         button::primary
     } else {

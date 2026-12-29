@@ -371,10 +371,7 @@ impl PlaybackCoordinator {
                 self.save_queue().await;
             }
             Command::AddToQueue(tracks) => {
-                let tracks: Vec<Track> = tracks
-                    .into_iter()
-                    .filter(|t| self.locatable(t))
-                    .collect();
+                let tracks: Vec<Track> = tracks.into_iter().filter(|t| self.locatable(t)).collect();
                 if tracks.is_empty() {
                     return;
                 }
@@ -1071,7 +1068,8 @@ mod tests {
         /// Turns offline with only `downloaded` playable.
         async fn go_offline(&self, downloaded: &[&str]) {
             let downloaded = downloaded.iter().map(|s| s.to_string());
-            self.playability.send_replace(Playability::new(false, downloaded));
+            self.playability
+                .send_replace(Playability::new(false, downloaded));
             self.handle.settled().await;
         }
 
