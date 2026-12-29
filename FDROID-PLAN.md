@@ -27,10 +27,10 @@ Get the Android app into the main F-Droid repo, with IzzyOnDroid as an optional 
 ### 2. Version in the source
 - [x] Add `app-android/version.properties`:
   ```properties
-  versionName=0.1.4
-  versionCode=104
+  versionName=0.1.5
+  versionCode=105
   ```
-  Formula: `major*10000 + minor*100 + patch`. The highest code shipped so far is 12 (run number of `v0.1.3`), so no offset is needed.
+  Formula: `major*10000 + minor*100 + patch`. The highest code shipped so far is 12 (run number of the old-workflow `v0.1.4`), so no offset is needed. That tag predates `version.properties`, so the first F-Droid version is 0.1.5 (105).
 - [x] In `app-android/build.gradle.kts`, read `versionName` and `versionCode` from that file and drop the `lira.versionCode` and `lira.versionName` properties.
 - [x] Root `VERSION` file deleted.
 - [x] Change `release.yml`:
@@ -54,11 +54,11 @@ Get the Android app into the main F-Droid repo, with IzzyOnDroid as an optional 
 - [x] `full_description.txt`: review it; add what's not supported yet if you want
 - [x] `images/icon.png`: 512×512 (from `art/icon.png`)
 - [x] `images/phoneScreenshots/`: home, library, account
-- [x] `changelogs/104.txt`
+- [x] `changelogs/105.txt`
 - [ ] Optional: `images/featureGraphic.png` (1024×500)
 
 ### 5. Cut the first F-Droid-ready release
-- [ ] Merge steps 1–4 to main and let CI tag `v0.1.4` (or whatever version you choose).
+- [x] Steps 1–4 merged (PR #9). The old workflow had already used `v0.1.4`, so the first F-Droid release is `v0.1.5`.
 - [ ] Check that the tag's commit has the matching `version.properties`.
 
 ### 6. Write and test the F-Droid recipe
@@ -79,9 +79,9 @@ Get the Android app into the main F-Droid repo, with IzzyOnDroid as an optional 
   Repo: https://github.com/luccaugusto/Lira.git
 
   Builds:
-    - versionName: 0.1.4
-      versionCode: 104
-      commit: v0.1.4
+    - versionName: 0.1.5
+      versionCode: 105
+      commit: v0.1.5
       subdir: app-android
       sudo:
         - apt-get update
@@ -91,14 +91,14 @@ Get the Android app into the main F-Droid repo, with IzzyOnDroid as an optional 
         - yes
       prebuild: sdkmanager "platforms;android-37.2"
 
-  AllowedAPKSigningKeys: <sha256 of your signing cert>
+  AllowedAPKSigningKeys: 66fc3394102d9c835ae50c941dd1bb02a1b4d02e38569092f1d318b3eba964a6
   Binaries: https://github.com/luccaugusto/Lira/releases/download/v%v/lira-%v.apk
 
   AutoUpdateMode: Version
   UpdateCheckMode: Tags ^v[0-9.]+$
   UpdateCheckData: app-android/version.properties|versionCode=(\d+)|.|versionName=(.+)
-  CurrentVersion: 0.1.4
-  CurrentVersionCode: 104
+  CurrentVersion: 0.1.5
+  CurrentVersionCode: 105
   ```
 - [ ] In the fdroiddata checkout, run:
   - `fdroid readmeta`
@@ -117,9 +117,9 @@ Get the Android app into the main F-Droid repo, with IzzyOnDroid as an optional 
 F-Droid then publishes the GitHub APK, signed with your key, only when its own build of the tag is identical. Users can switch between the GitHub APK and F-Droid without reinstalling.
 - [x] `dependenciesInfo` off (F-Droid rejects that Google-encrypted block anyway) and `vcsInfo` off in the release build.
 - [x] Reproducible locally (2026-12-29): the unsigned release APK of the same commit came out byte-identical in all three builds: two clean clones in different paths (Temurin 21.0.13.1, 22 CPUs) and one in a Debian trixie container (Debian OpenJDK 21.0.13.1, 4 CPUs).
-- [ ] After `v0.1.4` is out, confirm with `apksigcopier compare` (or `fdroid build` in step 6) against the CI-signed APK. If a later version stops matching, check the baseline profile and the CPU count first.
-- [ ] Fill in `AllowedAPKSigningKeys` in the recipe: `apksigner verify --print-certs lira-0.1.4.apk`, the SHA-256 digest in lowercase without colons.
-- [ ] The first F-Droid version must be a tag built by CI after this branch is merged (`v0.1.4`), so the GitHub APK carries the new build settings.
+- [ ] After `v0.1.5` is out, confirm with `apksigcopier compare` (or `fdroid build` in step 6) against the CI-signed APK. If a later version stops matching, check the baseline profile and the CPU count first.
+- [x] `AllowedAPKSigningKeys` filled in from `apksigner verify --print-certs` (same certificate for every release).
+- [ ] The first F-Droid version must be a tag built by CI after this branch is merged (`v0.1.5`), so the GitHub APK carries the new build settings.
 
 ## Optional
 
