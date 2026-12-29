@@ -12,12 +12,33 @@ mod services;
 mod theme;
 mod widget;
 
-fn main() -> iced::Result {
-    iced::application(|| (), update, view).title("Lira").run()
-}
+use anyhow::Context;
 
-fn update(_: &mut (), _: ()) {}
+use crate::app::App;
+use crate::secrets::Secrets;
+use crate::services::Services;
 
-fn view(_: &()) -> iced::Element<'_, (), iced::Theme> {
-    iced::widget::space().into()
+fn main() -> anyhow::Result<()> {
+    let dirs = directories::ProjectDirs::from("dev", "lira", "lira")
+        .context("no home directory to keep Lira's data in")?;
+    let data_dir = dirs.data_dir().to_path_buf();
+    std::fs::create_dir_all(&data_dir).with_context(|| format!("creating {data_dir:?}"))?;
+
+    let secrets = Secrets::new(&data_dir);
+    // iced starts its own runtime; this one only lives through the setup.
+    let (services, dark) = tokio::runtime::Runtime::new()?.block_on(async {
+        let services = Services::open(&data_dir, secrets).await?;
+        anyhow::Ok((services, theme::prefers_dark().await))
+    })?;
+
+    iced::application(
+        move || App::new(services.clone(), dark),
+        App::update,
+        App::view,
+    )
+    .title("Lira")
+    .theme(App::theme)
+    .subscription(App::subscription)
+    .run()?;
+    Ok(())
 }

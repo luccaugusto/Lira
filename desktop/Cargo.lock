@@ -2462,6 +2462,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 name = "lira-core"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "async-trait",
  "futures",
  "httpdate",
@@ -2485,6 +2486,7 @@ name = "lira-desktop"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "directories",
  "futures",
  "iced",
@@ -2492,6 +2494,8 @@ dependencies = [
  "lira-core",
  "lira-jellyfin",
  "mpris-server",
+ "serde_json",
+ "tempfile",
  "tokio",
  "tracing",
  "zbus 6.8.0",
