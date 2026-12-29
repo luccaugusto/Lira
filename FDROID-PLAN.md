@@ -53,7 +53,7 @@ Get the Android app into the main F-Droid repo, with IzzyOnDroid as an optional 
 - [x] `short_description.txt`
 - [x] `full_description.txt`: review it; add what's not supported yet if you want
 - [x] `images/icon.png`: 512×512 (from `art/icon.png`)
-- [ ] `images/phoneScreenshots/1.png` … : 3 to 6 screenshots (you take them)
+- [x] `images/phoneScreenshots/`: home, library, account
 - [x] `changelogs/104.txt`
 - [ ] Optional: `images/featureGraphic.png` (1024×500)
 
