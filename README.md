@@ -81,6 +81,12 @@ key_alias=lira
 key_password=...
 ```
 
+## TODO
+
+1. Revamp the logo.
+2. Redesign the UI.
+3. Submit to F-Droid on 2027-06-22, after six months of public development (see [FDROID-PLAN.md](FDROID-PLAN.md)).
+
 ## License
 
 Lira is free software under the [GNU General Public License v3.0 or later](LICENSE).

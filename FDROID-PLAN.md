@@ -62,11 +62,11 @@ Get the Android app into the main F-Droid repo, with IzzyOnDroid as an optional 
 - [ ] Check that the tag's commit has the matching `version.properties`.
 
 ### 6. Write and test the F-Droid recipe
-- [ ] Install fdroidserver (`pipx install fdroidserver` or the Arch package) and fork https://gitlab.com/fdroid/fdroiddata.
-- [ ] Add `metadata/dev.lira.yml`:
+- [x] Install fdroidserver (`pipx install fdroidserver` or the Arch package) and fork https://gitlab.com/fdroid/fdroiddata.
+- [x] Add `metadata/dev.lira.yml`:
   ```yaml
   Categories:
-    - Multimedia
+    - Online Media Player
   License: GPL-3.0-or-later
   AuthorName: <your name or handle>
   SourceCode: https://github.com/luccaugusto/Lira
@@ -81,7 +81,7 @@ Get the Android app into the main F-Droid repo, with IzzyOnDroid as an optional 
   Builds:
     - versionName: 0.1.5
       versionCode: 105
-      commit: v0.1.5
+      commit: 24730127286db2b90c829d4a915fdaa514e6168a  # v0.1.5; F-Droid wants the full hash
       subdir: app-android
       sudo:
         - apt-get update
@@ -100,15 +100,20 @@ Get the Android app into the main F-Droid repo, with IzzyOnDroid as an optional 
   CurrentVersion: 0.1.5
   CurrentVersionCode: 105
   ```
-- [ ] In the fdroiddata checkout, run:
+- [x] In the fdroiddata checkout, run:
   - `fdroid readmeta`
   - `fdroid rewritemeta dev.lira` (normalizes the formatting)
   - `fdroid lint dev.lira`
   - `fdroid build -v -l dev.lira` (the real build; its scanner flags binaries anywhere in the repo, `desktop/` included)
   - `fdroid checkupdates --allow-dirty dev.lira` (confirms `UpdateCheckData` parses)
-- [ ] Fix whatever the scanner or the build reports. Expect at least one round of fixes.
+- [x] Results (2026-12-29, fdroidserver 2.4.6): lint clean, the scanner found nothing, the build of `v0.1.5` succeeded and matched the signed GitHub APK, and checkupdates parses `version.properties`.
+  - The recipe is committed on branch `dev.lira` in `~/repos/fdroiddata`.
+  - Local builds need `gradle: ~/repos/gradlew-fdroid/gradlew-fdroid` in fdroiddata's `config.yml`, because the pipx package doesn't ship it. Don't commit `config.yml`.
 
 ### 7. Submit
+- [ ] **Blocker:** F-Droid's inclusion policy wants the app actively maintained in public for at least 6 months. The repo went public on 2026-12-22, so the earliest submission is about 2027-06-22, unless reviewers grant an exception. When you submit, update the recipe to the latest release.
+- [x] Forked to https://gitlab.com/luccaaugusto/fdroiddata (public); branch `dev.lira` pushed, not protected.
+- [ ] Around 2027-06-22: update the recipe to the latest release (`versionName`, `versionCode`, full `commit` hash, `CurrentVersion*`), run `fdroid lint` and `fdroid build`, push, then open the MR with the text and command in `FDROID-MR.md`. The fork's `master` will be behind by then; rebase `dev.lira` on upstream `master` first.
 - [ ] Open a merge request to fdroiddata using their template.
 - [ ] Answer reviewer comments. A first review usually takes days to a few weeks.
 - [ ] After the merge, the app appears in the client within a few days of the next index build.
@@ -117,7 +122,7 @@ Get the Android app into the main F-Droid repo, with IzzyOnDroid as an optional 
 F-Droid then publishes the GitHub APK, signed with your key, only when its own build of the tag is identical. Users can switch between the GitHub APK and F-Droid without reinstalling.
 - [x] `dependenciesInfo` off (F-Droid rejects that Google-encrypted block anyway) and `vcsInfo` off in the release build.
 - [x] Reproducible locally (2026-12-29): the unsigned release APK of the same commit came out byte-identical in all three builds: two clean clones in different paths (Temurin 21.0.13.1, 22 CPUs) and one in a Debian trixie container (Debian OpenJDK 21.0.13.1, 4 CPUs).
-- [ ] After `v0.1.5` is out, confirm with `apksigcopier compare` (or `fdroid build` in step 6) against the CI-signed APK. If a later version stops matching, check the baseline profile and the CPU count first.
+- [x] `fdroid build` confirmed `v0.1.5` matches the CI-signed APK. If a later version stops matching, check the baseline profile and the CPU count first.
 - [x] `AllowedAPKSigningKeys` filled in from `apksigner verify --print-certs` (same certificate for every release).
 - [ ] The first F-Droid version must be a tag built by CI after this branch is merged (`v0.1.5`), so the GitHub APK carries the new build settings.
 
