@@ -4,7 +4,8 @@
 //! A screen with a paged list owns a [`LibraryList`] over a [`Source`]. The list re-counts and
 //! reloads its pages when the `Library` topic changes, at most once per [`RELOAD_INTERVAL`]
 //! (its subscription emits once on start, which is also how it first loads), and loads covers
-//! for the items in view. Lists whose source can filter show a "Downloaded" toggle above them.
+//! for the items in view. Lists whose source can filter show a "Downloaded" toggle above them;
+//! while it is on, the list also reloads when the `Downloads` topic changes.
 
 use std::fmt::Debug;
 use std::time::Duration;
@@ -15,16 +16,16 @@ use iced::widget::scrollable::AbsoluteOffset;
 use iced::widget::{Id, button, center, column, container, operation, row, text};
 use iced::{Element, Fill, Subscription, Task, Theme};
 use lira_core::model::AccountId;
-use lira_core::playability::Playability;
 use lira_core::store::{Store, StoreError, Topic};
 
 use crate::app::throttled_watch;
 use crate::covers::{CoverCache, CoverKey};
 use crate::message::{Edit, Playback};
 use crate::navigation::Page;
+use crate::screen::downloads::download_changes;
 use crate::services::Services;
 use crate::widget::cover::{self, Covers, cover};
-use crate::widget::track_row::{self, COVER_SIZE};
+use crate::widget::track_row::{self, COVER_SIZE, SongStates};
 use crate::widget::virtual_list::{Layout, LoadPage, Pages, Viewport, virtual_list};
 
 /// The shortest time between two reloads of a screen while the library keeps changing, as it
@@ -73,7 +74,7 @@ pub trait Source: Clone + Send + Sync + 'static {
         index: usize,
         item: &'a Self::Item,
         cover: Option<&'a Handle>,
-        playability: &Playability,
+        states: &SongStates,
     ) -> Element<'a, Message<Self::Item>>;
     /// Whether only items with downloaded songs are listed; `None` for lists without that filter.
     fn downloaded_only(&self) -> Option<bool> {
@@ -285,7 +286,7 @@ impl<S: Source> LibraryList<S> {
         &self.source
     }
 
-    pub fn view<'a>(&'a self, playability: &'a Playability) -> Element<'a, Message<S::Item>> {
+    pub fn view<'a>(&'a self, states: &'a SongStates) -> Element<'a, Message<S::Item>> {
         let downloaded_only = self.source.downloaded_only();
         let body: Element<'a, Message<S::Item>> = if self.total == Some(0) && self.error.is_none() {
             let empty = match downloaded_only {
@@ -301,7 +302,7 @@ impl<S: Source> LibraryList<S> {
                         .source
                         .cover(item)
                         .and_then(|key| self.covers.get(&key));
-                    self.source.row(index, item, handle, playability)
+                    self.source.row(index, item, handle, states)
                 },
                 Message::Scrolled,
             )
@@ -325,8 +326,18 @@ impl<S: Source> LibraryList<S> {
     }
 
     pub fn subscription(&self, services: &Services) -> Subscription<Message<S::Item>> {
-        library_changes(("library", self.account, self.key), &services.store)
-            .map(|_| Message::Changed)
+        let library = library_changes(("library", self.account, self.key), &services.store)
+            .map(|_| Message::Changed);
+        if self.source.downloaded_only() != Some(true) {
+            return library;
+        }
+        // What is downloaded changes while songs download.
+        let downloads = download_changes(
+            ("library-downloads", self.account, self.key),
+            &services.store,
+        )
+        .map(|_| Message::Changed);
+        Subscription::batch([library, downloads])
     }
 
     fn scroll_id(&self) -> Id {

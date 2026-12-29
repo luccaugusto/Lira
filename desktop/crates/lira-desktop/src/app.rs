@@ -40,6 +40,13 @@
 //! shows songs, which grey out and disable the ones that can't play; while offline, a strip
 //! above the player bar says so.
 //!
+//! [`Playability`]: lira_core::playability::Playability
+//!
+//! **Downloads.** The app also follows the downloaded songs and hands them, with the
+//! playability, to song views as [`SongStates`], so every song row carries its download mark.
+//! Album, playlist and Favourites pages own a download button; it and the Downloads screen
+//! call the `Downloads` service themselves and reload on the `Downloads` topic.
+//!
 //! **Edits.** Favourite and playlist changes travel like playback requests: screens, the player
 //! bar and the queue panel ask with an [`Edit`], which the app intercepts and makes through the
 //! services. A heart changes only once the server and then the database have, so a failure
@@ -58,12 +65,12 @@ use iced::widget::{
 use iced::{Color, Element, Fill, Subscription, Task, Theme, keyboard, window};
 use lira_core::favorites::FavoriteKind;
 use lira_core::model::{Account, AccountId};
-use lira_core::playability::Playability;
 use lira_core::playback::PlaybackState;
 use lira_core::sync::SyncStatus;
 use tokio::sync::watch as tokio_watch;
 
 use crate::content::{self, Content};
+use crate::library::RELOAD_INTERVAL;
 use crate::message::{Edit, Message, Playback};
 use crate::navigation::{Navigation, Page};
 use crate::player_bar::{self, PlayerBar};
@@ -72,6 +79,7 @@ use crate::queue_panel::{self, QueuePanel};
 use crate::screen::{account, search, signin};
 use crate::services::Services;
 use crate::syncing;
+use crate::widget::track_row::SongStates;
 
 const SEARCH_ID: &str = "search";
 /// The longest quitting waits for playback to shut down (saving the position, sending the last
@@ -124,7 +132,8 @@ pub struct App {
     sync: SyncStatus,
     sync_error: Option<String>,
     playback: PlaybackState,
-    playability: Playability,
+    /// Whether each song can play and where its download stands.
+    states: SongStates,
     player: PlayerBar,
     queue_panel: QueuePanel,
     queue_open: bool,
@@ -231,7 +240,7 @@ impl App {
             sync: SyncStatus::Idle,
             sync_error: None,
             playback: PlaybackState::default(),
-            playability: Playability::default(),
+            states: SongStates::default(),
             player: PlayerBar::default(),
             queue_panel: QueuePanel::default(),
             queue_open: false,
@@ -359,7 +368,11 @@ impl App {
                     .map(Message::Player)
             }
             Message::PlayabilityChanged(playability) => {
-                self.playability = playability;
+                self.states.playability = playability;
+                Task::none()
+            }
+            Message::DownloadsChanged(songs) => {
+                self.states.downloads = songs;
                 Task::none()
             }
             Message::Player(player_bar::Message::OpenAlbum(id)) => {
@@ -450,7 +463,7 @@ impl App {
         let State::SignedIn(shell) = &self.state else {
             return Task::none();
         };
-        if self.playability.is_offline() {
+        if self.states.is_offline() {
             return Task::none();
         }
         let account = shell.account.id;
@@ -564,12 +577,12 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        let editable = !self.playability.is_offline();
+        let editable = !self.states.is_offline();
         let content: Element<'_, Message> = match &self.state {
             State::Starting => center(text("Lira").size(28)).into(),
             State::SignedOut(screen) => screen.view().map(Message::SignIn),
             State::SignedIn(shell) => {
-                let mut middle = row![shell_view(shell, &self.sync, &self.playability)];
+                let mut middle = row![shell_view(shell, &self.sync, &self.states)];
                 if self.queue_open {
                     middle = middle.push(rule::vertical(1)).push(
                         self.queue_panel
@@ -578,7 +591,7 @@ impl App {
                     );
                 }
                 let mut layout = column![container(middle).height(Fill)];
-                if self.playability.is_offline() {
+                if self.states.is_offline() {
                     layout = layout.push(player_bar::offline_strip());
                 }
                 layout
@@ -647,6 +660,12 @@ impl App {
         let close = window::close_requests().map(|_| Message::Quit);
         let playability = watch("playability", self.services.playability.clone())
             .map(Message::PlayabilityChanged);
+        let downloads = throttled_watch(
+            "downloaded-songs",
+            self.services.downloads.songs(),
+            RELOAD_INTERVAL,
+        )
+        .map(Message::DownloadsChanged);
         let playback = match &self.services.playback {
             Some(handle) => watch("playback", handle.state()).map(Message::PlaybackChanged),
             None => Subscription::none(),
@@ -675,7 +694,15 @@ impl App {
             ]),
             _ => Subscription::none(),
         };
-        Subscription::batch([keys, close, playback, playability, account, shell])
+        Subscription::batch([
+            keys,
+            close,
+            playback,
+            playability,
+            downloads,
+            account,
+            shell,
+        ])
     }
 }
 
@@ -713,7 +740,7 @@ fn banner<'a>(message: &'a str, action: &'a str, on_press: Message) -> Element<'
 fn shell_view<'a>(
     shell: &'a Shell,
     sync: &SyncStatus,
-    playability: &'a Playability,
+    states: &'a SongStates,
 ) -> Element<'a, Message> {
     let entries = Section::ALL.iter().map(|&section| {
         let style = if section == shell.section {
@@ -744,7 +771,7 @@ fn shell_view<'a>(
         content => {
             let id = entry.id;
             content
-                .view(playability)
+                .view(states)
                 .map(move |message| Message::Content(id, message))
         }
     };

@@ -5,7 +5,6 @@ use futures::future::BoxFuture;
 use iced::Element;
 use iced::widget::image::Handle;
 use lira_core::model::AccountId;
-use lira_core::playability::Playability;
 use lira_core::store::library::PlaylistSummary;
 use lira_core::store::{Store, StoreError};
 
@@ -14,7 +13,7 @@ use crate::library::{
     self, LIST, LibraryList, ROW_COVER_SIZE, Source, count_label, image_key, media_row,
 };
 use crate::navigation::Page;
-use crate::widget::track_row::format_duration;
+use crate::widget::track_row::{SongStates, format_duration};
 
 pub type Message = library::Message<PlaylistSummary>;
 pub type Screen = LibraryList<Playlists>;
@@ -64,7 +63,7 @@ impl Source for Playlists {
         _index: usize,
         summary: &'a PlaylistSummary,
         cover: Option<&'a Handle>,
-        _playability: &Playability,
+        _states: &SongStates,
     ) -> Element<'a, Message> {
         row(summary, cover).map(Message::Open)
     }

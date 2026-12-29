@@ -6,7 +6,6 @@ use iced::widget::container;
 use iced::widget::image::Handle;
 use iced::{Element, Fill};
 use lira_core::model::{AccountId, Album};
-use lira_core::playability::Playability;
 use lira_core::store::library::ListFilter;
 use lira_core::store::{Store, StoreError};
 
@@ -16,6 +15,7 @@ use crate::library::{
     media_row,
 };
 use crate::navigation::Page;
+use crate::widget::track_row::SongStates;
 
 pub type Message = library::Message<Album>;
 pub type Screen = LibraryList<Albums>;
@@ -65,7 +65,7 @@ impl Source for Albums {
         _index: usize,
         album: &'a Album,
         cover: Option<&'a Handle>,
-        _playability: &Playability,
+        _states: &SongStates,
     ) -> Element<'a, Message> {
         Element::from(container(cell(album, cover)).center_x(Fill)).map(Message::Open)
     }

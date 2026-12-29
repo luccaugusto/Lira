@@ -1,3 +1,6 @@
+use std::sync::Arc;
+
+use lira_core::downloads::DownloadedSongs;
 use lira_core::favorites::FavoriteKind;
 use lira_core::model::{Account, Track};
 use lira_core::playability::Playability;
@@ -33,6 +36,7 @@ pub enum Message {
     Playback(Playback),
     PlaybackChanged(PlaybackState),
     PlayabilityChanged(Playability),
+    DownloadsChanged(Arc<DownloadedSongs>),
     Player(player_bar::Message),
     Queue(queue_panel::Message),
     /// The server's answer to [`Edit::Favorite`]; the error is in words for the user.

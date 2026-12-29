@@ -1,5 +1,6 @@
 use crate::client::JellyfinClient;
 use lira_core::downloads::quality::DownloadQuality;
+use lira_core::server::DownloadSource;
 
 impl JellyfinClient {
     fn signed_in_base(&self) -> Option<String> {
@@ -47,5 +48,22 @@ impl JellyfinClient {
         self.token()
             .map(|token| vec![("X-Emby-Token".to_string(), token)])
             .unwrap_or_default()
+    }
+}
+
+/// Pixel size of the covers stored with downloads; large enough for the biggest cover the app shows.
+pub const DOWNLOAD_COVER_SIZE: u32 = 600;
+
+impl DownloadSource for JellyfinClient {
+    fn song_url(&self, track_id: &str, quality: DownloadQuality) -> Option<String> {
+        self.download_url(track_id, quality)
+    }
+
+    fn cover_url(&self, item_id: &str, tag: &str) -> Option<String> {
+        JellyfinClient::cover_url(self, item_id, tag, DOWNLOAD_COVER_SIZE)
+    }
+
+    fn headers(&self) -> Vec<(String, String)> {
+        self.auth_headers()
     }
 }
