@@ -13,6 +13,9 @@ val keystoreProps = Properties().apply {
 fun signingValue(key: String): String? =
     keystoreProps.getProperty(key) ?: System.getenv("LIRA_${key.uppercase()}")
 
+// The single source of the app version; F-Droid and the release workflow read it too.
+val versionProps = Properties().apply { file("version.properties").inputStream().use(::load) }
+
 android {
     namespace = "dev.lira"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
@@ -21,8 +24,8 @@ android {
         applicationId = "dev.lira"
         minSdk = 26
         targetSdk = 37
-        versionCode = (findProperty("lira.versionCode") as String?)?.toInt() ?: 1
-        versionName = (findProperty("lira.versionName") as String?) ?: "0.1.0-dev"
+        versionCode = versionProps.getProperty("versionCode").toInt()
+        versionName = versionProps.getProperty("versionName")
     }
 
     signingConfigs {
@@ -43,6 +46,8 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release")
+            // Keeps the APK byte-identical to F-Droid's build of the same commit.
+            vcsInfo.include = false
         }
         debug {
             applicationIdSuffix = ".debug"
@@ -52,6 +57,12 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    // Google-encrypted dependency metadata, rejected by F-Droid.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 
     compileOptions {

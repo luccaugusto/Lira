@@ -57,7 +57,7 @@ If the launcher shows no icon, restart it; some launchers cache icons.
 
 ## Release signing
 
-Every push to `main` builds a signed APK and publishes it as a GitHub Release. The version is the next patch of the `major.minor` in `VERSION` (`0.1` → `v0.1.0`, `v0.1.1`, …); edit that file to move to a new line. To release an exact version, run the Release workflow by hand with a `version` input (`gh workflow run release.yml -f version=1.0.0`). A newer push cancels a release still in progress. The workflow needs these repository secrets:
+The app version lives in `app-android/version.properties` (`versionName`, and `versionCode` = `major*10000 + minor*100 + patch`). To release, bump both, add `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt`, and push to `main`: the Release workflow builds a signed APK, tags `v<versionName>` and publishes it as a GitHub Release. Pushes that don't change the version release nothing. F-Droid builds from the same tags. The workflow needs these repository secrets:
 
 | Secret | Value |
 |---|---|
@@ -80,3 +80,7 @@ store_password=...
 key_alias=lira
 key_password=...
 ```
+
+## License
+
+Lira is free software under the [GNU General Public License v3.0 or later](LICENSE).
