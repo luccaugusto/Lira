@@ -360,6 +360,8 @@ mod tests {
         let (store, _) = test_store().await;
         let (tx, rx) = watch::channel(PlaybackState::default());
         tokio::spawn(persist_volume(store.clone(), rx));
+        // Let the task take its starting volume before the changes arrive.
+        tokio::task::yield_now().await;
         for volume in [80, 60, 45] {
             tx.send_modify(|state| state.volume = volume);
         }
