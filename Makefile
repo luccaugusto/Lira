@@ -1,5 +1,7 @@
-# Where desktop-install puts the desktop app; Exec=lira needs $(DESKTOP_PREFIX)/bin on PATH.
-DESKTOP_PREFIX ?= $(HOME)/.local
+# Where desktop-install puts the desktop app. The install builds as you, then copies with sudo;
+# pass SUDO= when staging into a DESTDIR you own.
+DESKTOP_PREFIX ?= /usr/local
+SUDO ?= sudo
 
 # Pins the build to the toolchain from scripts/setup-toolchain.sh, whatever JAVA_HOME the shell exports.
 LIRA_JDK_DIR ?= $(HOME)/.local/jdk-21
@@ -47,12 +49,12 @@ desktop-run:
 	cd desktop && cargo run
 
 desktop-install: desktop
-	install -Dm755 desktop/target/release/lira $(DESTDIR)$(DESKTOP_PREFIX)/bin/lira
-	install -Dm644 desktop/packaging/dev.lira.Lira.desktop $(DESTDIR)$(DESKTOP_PREFIX)/share/applications/dev.lira.Lira.desktop
-	install -Dm644 art/icon.png $(DESTDIR)$(DESKTOP_PREFIX)/share/icons/hicolor/1024x1024/apps/dev.lira.Lira.png
-	-update-desktop-database -q $(DESTDIR)$(DESKTOP_PREFIX)/share/applications
+	$(SUDO) install -Dm755 desktop/target/release/lira $(DESTDIR)$(DESKTOP_PREFIX)/bin/lira
+	$(SUDO) install -Dm644 desktop/packaging/dev.lira.Lira.desktop $(DESTDIR)$(DESKTOP_PREFIX)/share/applications/dev.lira.Lira.desktop
+	$(SUDO) install -Dm644 art/icon.png $(DESTDIR)$(DESKTOP_PREFIX)/share/icons/hicolor/1024x1024/apps/dev.lira.Lira.png
+	-$(SUDO) update-desktop-database -q $(DESTDIR)$(DESKTOP_PREFIX)/share/applications
 
 desktop-uninstall:
-	rm -f $(DESTDIR)$(DESKTOP_PREFIX)/bin/lira \
+	$(SUDO) rm -f $(DESTDIR)$(DESKTOP_PREFIX)/bin/lira \
 		$(DESTDIR)$(DESKTOP_PREFIX)/share/applications/dev.lira.Lira.desktop \
 		$(DESTDIR)$(DESKTOP_PREFIX)/share/icons/hicolor/1024x1024/apps/dev.lira.Lira.png
