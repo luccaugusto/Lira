@@ -159,4 +159,12 @@ impl Message {
             _ => None,
         }
     }
+
+    /// The change to what plays that the songs tab asked for.
+    pub fn playback(&self) -> Option<&crate::message::Playback> {
+        match self {
+            Message::Songs(crate::library::Message::Playback(playback)) => Some(playback),
+            _ => None,
+        }
+    }
 }

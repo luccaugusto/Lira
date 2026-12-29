@@ -59,8 +59,13 @@ impl Source for Albums {
         image_key(&album.id, album.image_tag.as_deref(), CELL_COVER_SIZE)
     }
 
-    fn row<'a>(&self, album: &'a Album, cover: Option<&'a Handle>) -> Element<'a, Page> {
-        container(cell(album, cover)).center_x(Fill).into()
+    fn row<'a>(
+        &self,
+        _index: usize,
+        album: &'a Album,
+        cover: Option<&'a Handle>,
+    ) -> Element<'a, Message> {
+        Element::from(container(cell(album, cover)).center_x(Fill)).map(Message::Open)
     }
 }
 

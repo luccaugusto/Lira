@@ -4,14 +4,14 @@ use futures::FutureExt;
 use futures::future::BoxFuture;
 use iced::Element;
 use iced::widget::image::Handle;
-use iced::widget::{column, text};
+use iced::widget::{button, column, row, text};
 use lira_core::model::AccountId;
-use lira_core::store::library::PlaylistTrack;
+use lira_core::store::library::{PlaylistDetail, PlaylistTrack};
 use lira_core::store::{Store, StoreError};
 
 use crate::covers::CoverKey;
-use crate::library::{self, LIST, LibraryList, Source, count_label, muted};
-use crate::navigation::Page;
+use crate::library::{self, LIST, LibraryList, PlayFrom, Source, count_label, muted};
+use crate::message::Playback;
 use crate::widget::track_row::{self, track_row};
 
 pub type Message = library::Message<PlaylistTrack>;
@@ -56,8 +56,59 @@ impl Source for PlaylistTracks {
         track_row::cover_key(&item.track)
     }
 
-    fn row<'a>(&self, item: &'a PlaylistTrack, cover: Option<&'a Handle>) -> Element<'a, Page> {
-        track_row(&item.track, true, None).cover(cover).into()
+    fn row<'a>(
+        &self,
+        index: usize,
+        item: &'a PlaylistTrack,
+        cover: Option<&'a Handle>,
+    ) -> Element<'a, Message> {
+        track_row(&item.track, true, None)
+            .cover(cover)
+            .on_press(Message::Play(PlayFrom::Item(index)))
+            .on_add_to_queue(Message::Playback(Playback::AddToQueue(vec![
+                item.track.clone(),
+            ])))
+            .into()
+    }
+
+    /// The whole playlist, from `from`.
+    fn play(
+        &self,
+        store: Store,
+        account: AccountId,
+        from: PlayFrom,
+    ) -> Option<BoxFuture<'static, Result<Playback, StoreError>>> {
+        let id = self.id.clone();
+        Some(
+            async move {
+                let detail = store.playlist_detail(account, &id).await?;
+                Ok(playlist_play(detail, from))
+            }
+            .boxed(),
+        )
+    }
+}
+
+fn playlist_play(detail: Option<PlaylistDetail>, from: PlayFrom) -> Playback {
+    let (tracks, source) = match detail {
+        Some(detail) => (
+            detail.tracks.into_iter().map(|item| item.track).collect(),
+            detail.summary.playlist.name,
+        ),
+        None => (Vec::new(), String::new()),
+    };
+    match from {
+        PlayFrom::Item(index) => Playback::Play {
+            tracks,
+            start: Some(index),
+            source,
+        },
+        PlayFrom::Start => Playback::Play {
+            tracks,
+            start: None,
+            source,
+        },
+        PlayFrom::Shuffle => Playback::Shuffle { tracks, source },
     }
 }
 
@@ -80,13 +131,21 @@ impl PlaylistPage {
             .total()
             .map(|total| count_label(total as i64, "song", "songs"))
             .unwrap_or_default();
-        column![
-            column![text(&self.name).size(24), text(count).style(muted)]
-                .spacing(4)
-                .padding(16),
-            self.list.view(),
-        ]
-        .into()
+        let mut header = column![text(&self.name).size(24), text(count).style(muted)]
+            .spacing(4)
+            .padding(16);
+        if self.list.total().is_some_and(|total| total > 0) {
+            header = header.push(
+                row![
+                    button(text("Play")).on_press(Message::Play(PlayFrom::Start)),
+                    button(text("Shuffle"))
+                        .style(button::secondary)
+                        .on_press(Message::Play(PlayFrom::Shuffle)),
+                ]
+                .spacing(8),
+            );
+        }
+        column![header, self.list.view()].into()
     }
 }
 
@@ -132,12 +191,38 @@ mod tests {
         let source = PlaylistTracks { id: "p1".into() };
         assert_eq!(source.count(store.clone(), account).await.unwrap(), 3);
         let ids: Vec<_> = source
-            .page(store, account, 0, 10)
+            .page(store.clone(), account, 0, 10)
             .await
             .unwrap()
             .into_iter()
             .map(|item| item.track.id)
             .collect();
         assert_eq!(ids, ["t2", "t1", "t2"]);
+
+        let source = PlaylistTracks { id: "p1".into() };
+        let play = |from| source.play(store.clone(), account, from).unwrap();
+        let ids = |tracks: &[lira_core::model::Track]| -> Vec<String> {
+            tracks.iter().map(|t| t.id.clone()).collect()
+        };
+        match play(PlayFrom::Item(2)).await.unwrap() {
+            Playback::Play {
+                tracks,
+                start,
+                source,
+            } => {
+                assert_eq!(ids(&tracks), ["t2", "t1", "t2"]);
+                assert_eq!(start, Some(2));
+                assert_eq!(source, "Mix");
+            }
+            other => panic!("expected a play, got {other:?}"),
+        }
+        assert!(matches!(
+            play(PlayFrom::Start).await.unwrap(),
+            Playback::Play { start: None, .. }
+        ));
+        assert!(matches!(
+            play(PlayFrom::Shuffle).await.unwrap(),
+            Playback::Shuffle { tracks, .. } if tracks.len() == 3
+        ));
     }
 }

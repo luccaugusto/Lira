@@ -17,6 +17,8 @@ reqwest = { version = "=0.13.5", default-features = false, features = ["rustls",
 rusqlite = { version = "=0.43.0", features = ["bundled"] }
 rusqlite_migration = "=2.9.0"
 libmpv2 = "=7.0.1"
+# libmpv2 does not wrap mpv_command_node or the entry ids on start-file/end-file events.
+libmpv2-sys = "=4.0.1"
 mpris-server = "=0.11.0"
 # 3.x is the newest release that has the async-secret-service/tokio/crypto-rust features.
 keyring = { version = "=3.6.3", default-features = false, features = ["async-secret-service", "tokio", "crypto-rust"] }

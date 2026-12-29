@@ -17,6 +17,8 @@ mod syncing;
 mod theme;
 mod widget;
 
+use std::time::Duration;
+
 use anyhow::Context;
 
 use crate::app::App;
@@ -30,13 +32,14 @@ fn main() -> anyhow::Result<()> {
     std::fs::create_dir_all(&data_dir).with_context(|| format!("creating {data_dir:?}"))?;
 
     let secrets = Secrets::new(&data_dir);
-    // iced starts its own runtime; this one only lives through the setup.
-    let (services, dark) = tokio::runtime::Runtime::new()?.block_on(async {
+    // iced runs its own runtime; this one carries the services' tasks, such as playback.
+    let runtime = tokio::runtime::Runtime::new()?;
+    let (services, dark) = runtime.block_on(async {
         let services = Services::open(&data_dir, secrets).await?;
         anyhow::Ok((services, theme::prefers_dark().await))
     })?;
 
-    iced::application(
+    let result = iced::application(
         move || App::new(services.clone(), dark),
         App::update,
         App::view,
@@ -44,6 +47,9 @@ fn main() -> anyhow::Result<()> {
     .title("Lira")
     .theme(App::theme)
     .subscription(App::subscription)
-    .run()?;
+    .exit_on_close_request(false)
+    .run();
+    runtime.shutdown_timeout(Duration::from_secs(1));
+    result?;
     Ok(())
 }
