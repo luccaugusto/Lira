@@ -9,7 +9,7 @@ GRADLE := ./gradlew --console=plain
 ADB := $(ANDROID_SDK_DIR)/platform-tools/adb
 DEBUG_APK := app-android/build/outputs/apk/debug/app-android-debug.apk
 
-.PHONY: all test repetitions debug release install clean stop
+.PHONY: all test repetitions debug release install clean stop desktop desktop-test desktop-run
 
 all: test debug
 
@@ -33,3 +33,12 @@ clean:
 
 stop:
 	$(GRADLE) --stop
+
+desktop:
+	cd desktop && cargo build --release
+
+desktop-test:
+	cd desktop && cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+
+desktop-run:
+	cd desktop && cargo run
