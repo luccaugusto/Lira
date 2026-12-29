@@ -1,3 +1,6 @@
+# Where desktop-install puts the desktop app; Exec=lira needs $(DESKTOP_PREFIX)/bin on PATH.
+DESKTOP_PREFIX ?= $(HOME)/.local
+
 # Pins the build to the toolchain from scripts/setup-toolchain.sh, whatever JAVA_HOME the shell exports.
 LIRA_JDK_DIR ?= $(HOME)/.local/jdk-21
 ANDROID_SDK_DIR ?= $(HOME)/Android/Sdk
@@ -9,7 +12,7 @@ GRADLE := ./gradlew --console=plain
 ADB := $(ANDROID_SDK_DIR)/platform-tools/adb
 DEBUG_APK := app-android/build/outputs/apk/debug/app-android-debug.apk
 
-.PHONY: all test repetitions debug release install clean stop desktop desktop-test desktop-run
+.PHONY: all test repetitions debug release install clean stop desktop desktop-test desktop-run desktop-install desktop-uninstall
 
 all: test debug
 
@@ -42,3 +45,14 @@ desktop-test:
 
 desktop-run:
 	cd desktop && cargo run
+
+desktop-install: desktop
+	install -Dm755 desktop/target/release/lira $(DESTDIR)$(DESKTOP_PREFIX)/bin/lira
+	install -Dm644 desktop/packaging/dev.lira.Lira.desktop $(DESTDIR)$(DESKTOP_PREFIX)/share/applications/dev.lira.Lira.desktop
+	install -Dm644 art/icon.png $(DESTDIR)$(DESKTOP_PREFIX)/share/icons/hicolor/1024x1024/apps/dev.lira.Lira.png
+	-update-desktop-database -q $(DESTDIR)$(DESKTOP_PREFIX)/share/applications
+
+desktop-uninstall:
+	rm -f $(DESTDIR)$(DESKTOP_PREFIX)/bin/lira \
+		$(DESTDIR)$(DESKTOP_PREFIX)/share/applications/dev.lira.Lira.desktop \
+		$(DESTDIR)$(DESKTOP_PREFIX)/share/icons/hicolor/1024x1024/apps/dev.lira.Lira.png
