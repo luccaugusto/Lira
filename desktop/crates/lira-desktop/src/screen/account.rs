@@ -1,17 +1,21 @@
 //! The signed-in account: server, user, moving to a new address, signing out.
 
 use iced::widget::{button, column, row, text, text_input};
-use iced::{Element, Task};
+use iced::{Element, Subscription, Task};
 use lira_core::model::Account;
 use lira_core::session::ServerMove;
+use lira_core::sync::SyncStatus;
 
+use crate::app::watch;
 use crate::services::Services;
+use crate::syncing;
 
 pub struct AccountScreen {
     address: String,
     status: Option<Status>,
     busy: bool,
     secret_fallback: bool,
+    sync: SyncStatus,
 }
 
 enum Status {
@@ -24,6 +28,8 @@ pub enum Message {
     AddressChanged(String),
     Move,
     Moved(Result<ServerMove, String>),
+    SyncNow,
+    SyncStatus(SyncStatus),
     SignOut,
     /// Arrives after the app has left the shell, so the app handles it.
     SignedOut(Result<(), String>),
@@ -36,6 +42,7 @@ impl AccountScreen {
             status: None,
             busy: false,
             secret_fallback: services.session.is_secret_fallback(),
+            sync: SyncStatus::Idle,
         }
     }
 
@@ -74,6 +81,14 @@ impl AccountScreen {
                 });
                 Task::none()
             }
+            Message::SyncNow => {
+                let services = services.clone();
+                Task::future(async move { services.request_sync() }).discard()
+            }
+            Message::SyncStatus(status) => {
+                self.sync = status;
+                Task::none()
+            }
             Message::SignOut => {
                 self.busy = true;
                 self.status = None;
@@ -84,6 +99,10 @@ impl AccountScreen {
             }
             Message::SignedOut(_) => Task::none(),
         }
+    }
+
+    pub fn subscription(&self, services: &Services) -> Subscription<Message> {
+        watch("account-sync", services.sync.status()).map(Message::SyncStatus)
     }
 
     pub fn view<'a>(&'a self, account: &'a Account) -> Element<'a, Message> {
@@ -118,6 +137,18 @@ impl AccountScreen {
             Some(Status::Error(error)) => content = content.push(text(error).style(text::danger)),
             None => {}
         }
+        let syncing = matches!(self.sync, SyncStatus::Running { .. });
+        content = content.push(text("Library").size(18));
+        if let Some(progress) = syncing::progress(&self.sync) {
+            content = content.push(text(progress.label));
+        } else if let Some(failure) = syncing::failure(&self.sync) {
+            content = content.push(text(failure).style(text::danger));
+        }
+        content = content.push(
+            button(text("Sync now"))
+                .on_press_maybe((!syncing).then_some(Message::SyncNow))
+                .style(button::secondary),
+        );
         content = content.push(
             button(text("Sign out"))
                 .on_press_maybe(idle.then_some(Message::SignOut))

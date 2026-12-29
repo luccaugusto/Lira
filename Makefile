@@ -38,7 +38,7 @@ desktop:
 	cd desktop && cargo build --release
 
 desktop-test:
-	cd desktop && cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+	cd desktop && cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build --workspace
 
 desktop-run:
 	cd desktop && cargo run

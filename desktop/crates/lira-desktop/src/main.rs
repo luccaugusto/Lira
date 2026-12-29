@@ -1,14 +1,19 @@
 mod app;
+mod content;
 mod covers;
+mod jellyfin;
+mod library;
 mod message;
 mod mpris;
 mod mpv;
+mod navigation;
 mod network;
 mod player_bar;
 mod queue_panel;
 mod screen;
 mod secrets;
 mod services;
+mod syncing;
 mod theme;
 mod widget;
 

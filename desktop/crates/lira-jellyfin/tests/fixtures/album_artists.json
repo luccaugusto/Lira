@@ -1,0 +1,4 @@
+{"Items":[
+{"Id":"ar1","Name":"Band","Type":"MusicArtist","SortName":"band","ImageTags":{"Primary":"btag"},"UserData":{"IsFavorite":true}},
+{"Id":"ar2","Name":"Guest","Type":"MusicArtist"}
+],"TotalRecordCount":2}
