@@ -42,9 +42,11 @@ Get the Android app into the main F-Droid repo, with IzzyOnDroid as an optional 
 - [x] New release routine (documented in `README.md`): bump `version.properties`, add `fastlane/.../changelogs/<versionCode>.txt`, commit, push. CI tags and publishes.
 
 ### 3. Toolchain compatibility
-- [ ] Check which AGP, Gradle and JDK F-Droid's build server supports right now (look at recent merged recipes in fdroiddata that use AGP 9.x). `compileSdk 37` with `minorApiLevel = 2`, AGP 9.5.3 and Gradle 9.9.4 may be newer than what their buildserver has.
-- [ ] If they're too new, either wait or pin versions F-Droid can build. Their SDK tooling can usually install the platform you request, so the JDK and AGP are the more likely problems.
-- [ ] Do a clean release build with no keystore and no `local.properties`: `./gradlew :app-android:assembleRelease`.
+- [x] F-Droid's build server can build this stack (checked 2026-12-29). Picocrypt-NG is published from AGP 9.5.3, Gradle 9.9.2 and compileSdk 37.2. Its next recipe, already merged, uses AGP 9.5.3, Gradle 9.9.4 and Kotlin 2.5.0, the same versions as Lira.
+  - The build server runs Debian trixie, where the default JDK is OpenJDK 21. Gradle can't download JDKs there, so `jvmToolchain(21)` gets Debian's JDK 21.
+  - gradlew-fdroid uses the wrapper's Gradle version as-is. Gradle 9.9.4 is in F-Droid's checksum log.
+  - The recipe should install the platform: `sdkmanager "platforms;android-37.2"`.
+- [x] Clean release build with no keystore and no `local.properties` works.
 
 ### 4. Store metadata (fastlane layout, read from the repo)
 - [x] `fastlane/metadata/android/en-US/title.txt`: `Lira`
@@ -81,8 +83,16 @@ Get the Android app into the main F-Droid repo, with IzzyOnDroid as an optional 
       versionCode: 104
       commit: v0.1.4
       subdir: app-android
+      sudo:
+        - apt-get update
+        - apt-get install -y openjdk-21-jdk-headless
+        - update-java-alternatives --set java-1.21.0-openjdk-amd64
       gradle:
         - yes
+      prebuild: sdkmanager "platforms;android-37.2"
+
+  AllowedAPKSigningKeys: <sha256 of your signing cert>
+  Binaries: https://github.com/luccaugusto/Lira/releases/download/v%v/lira-%v.apk
 
   AutoUpdateMode: Version
   UpdateCheckMode: Tags ^v[0-9.]+$
@@ -106,13 +116,9 @@ Get the Android app into the main F-Droid repo, with IzzyOnDroid as an optional 
 ### Reproducible builds (decided: before the first submission)
 F-Droid then publishes the GitHub APK, signed with your key, only when its own build of the tag is identical. Users can switch between the GitHub APK and F-Droid without reinstalling.
 - [x] `dependenciesInfo` off (F-Droid rejects that Google-encrypted block anyway) and `vcsInfo` off in the release build.
-- [ ] Check reproducibility locally: build the release APK of one commit twice from two clean clones in different paths, then compare with `diffoscope`, or with `apksigcopier compare` against the signed CI APK. Fix what differs (likely suspects: baseline profile, R8 output, absolute paths).
-- [ ] Match F-Droid's JDK: check which JDK 21 their buildserver uses; CI uses Temurin 21.
-- [ ] Add to the recipe:
-  ```yaml
-  Binaries: https://github.com/luccaugusto/Lira/releases/download/v%v/lira-%v.apk
-  AllowedAPKSigningKeys: <sha256 of your signing cert, from apksigner verify --print-certs>
-  ```
+- [x] Reproducible locally (2026-12-29): the unsigned release APK of the same commit came out byte-identical in all three builds: two clean clones in different paths (Temurin 21.0.13.1, 22 CPUs) and one in a Debian trixie container (Debian OpenJDK 21.0.13.1, 4 CPUs).
+- [ ] After `v0.1.4` is out, confirm with `apksigcopier compare` (or `fdroid build` in step 6) against the CI-signed APK. If a later version stops matching, check the baseline profile and the CPU count first.
+- [ ] Fill in `AllowedAPKSigningKeys` in the recipe: `apksigner verify --print-certs lira-0.1.4.apk`, the SHA-256 digest in lowercase without colons.
 - [ ] The first F-Droid version must be a tag built by CI after this branch is merged (`v0.1.4`), so the GitHub APK carries the new build settings.
 
 ## Optional
