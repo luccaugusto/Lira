@@ -48,7 +48,14 @@ fn main() -> anyhow::Result<()> {
     .title("Lira")
     .theme(App::theme)
     .subscription(App::subscription)
-    .exit_on_close_request(false)
+    .window(iced::window::Settings {
+        exit_on_close_request: false,
+        platform_specific: iced::window::settings::PlatformSpecific {
+            application_id: "lira".to_string(),
+            ..Default::default()
+        },
+        ..Default::default()
+    })
     .run();
     runtime.shutdown_timeout(Duration::from_secs(1));
     result?;

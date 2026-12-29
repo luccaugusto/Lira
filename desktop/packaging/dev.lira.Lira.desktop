@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Lira
+Comment=Jellyfin music client
+Exec=lira
+Icon=dev.lira.Lira
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+StartupWMClass=lira

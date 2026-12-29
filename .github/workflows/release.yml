@@ -75,3 +75,36 @@ jobs:
           apk="lira-$VERSION.apk"
           cp app-android/build/outputs/apk/release/app-android-release.apk "$apk"
           gh release create "v$VERSION" "$apk" --target "$GITHUB_SHA" --generate-notes
+
+  desktop:
+    needs: release
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - run: sudo apt-get update && sudo apt-get install -y libmpv-dev libxkbcommon-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      - name: Build
+        working-directory: desktop
+        run: cargo build --release --locked
+
+      - name: Package and upload
+        run: |
+          version="$(grep -m1 '^version' desktop/Cargo.toml | cut -d'"' -f2)"
+          tag="$(git tag --points-at "$GITHUB_SHA" | grep -E '^v[0-9]' | head -1)"
+          dir="lira-desktop-$version-x86_64-linux"
+          mkdir "$dir"
+          cp desktop/target/release/lira desktop/packaging/dev.lira.Lira.desktop "$dir/"
+          cp desktop/packaging/icons/dev.lira.Lira-256.png "$dir/dev.lira.Lira.png"
+          tar -czf "$dir.tar.gz" "$dir"
+          gh release upload "$tag" "$dir.tar.gz"

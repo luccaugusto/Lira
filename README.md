@@ -15,6 +15,46 @@ make repetitions  # list repeated Kotlin code (scripts/find-repetitions.py --hel
 
 The Makefile points Gradle at the JDK and SDK from the setup script, whatever `JAVA_HOME` your shell exports. Override with `make LIRA_JDK_DIR=… ANDROID_SDK_DIR=…`.
 
+## Desktop
+
+A Rust desktop client lives in `desktop/` (see [desktop/PLAN.md](desktop/PLAN.md)). It needs a Rust toolchain, `libmpv`, `libxkbcommon` and `fontconfig` (Arch: `mpv libxkbcommon fontconfig`; Debian: `libmpv-dev libxkbcommon-dev`). `vulkan-icd-loader` is optional; without it rendering falls back to software.
+
+```sh
+make desktop       # release build, binary at desktop/target/release/lira
+make desktop-run   # run a debug build
+make desktop-test  # fmt, clippy and tests
+```
+
+### Installing the desktop app
+
+Each way installs the `lira` binary, a launcher entry and the icon. Start it from your app launcher or with `lira`.
+
+**From source (any Linux).** Install the dependencies above, then from the repository root:
+
+```sh
+make desktop-install     # builds as you, then asks for your password to copy into /usr/local
+make desktop-uninstall   # removes it again
+```
+
+Run it as yourself, not with `sudo make`: the build must not run as root. `DESKTOP_PREFIX=/usr` installs elsewhere.
+
+**Arch package.** Builds from the latest `main` and installs `lira-desktop-git`, so pacman can update and remove it:
+
+```sh
+cd desktop/packaging/arch && makepkg -si
+```
+
+**Release tarball (any Linux, no Rust needed).** You still need `mpv` (for libmpv), `libxkbcommon` and `fontconfig`. Download `lira-desktop-<version>-x86_64-linux.tar.gz` from the latest GitHub Release, then:
+
+```sh
+tar -xzf lira-desktop-*-x86_64-linux.tar.gz && cd lira-desktop-*-x86_64-linux
+sudo install -Dm755 lira /usr/local/bin/lira
+sudo install -Dm644 dev.lira.Lira.desktop /usr/local/share/applications/dev.lira.Lira.desktop
+sudo install -Dm644 dev.lira.Lira.png /usr/local/share/icons/hicolor/256x256/apps/dev.lira.Lira.png
+```
+
+If the launcher shows no icon, restart it; some launchers cache icons.
+
 ## Release signing
 
 Every push to `main` builds a signed APK and publishes it as a GitHub Release. The version is the next patch of the `major.minor` in `VERSION` (`0.1` → `v0.1.0`, `v0.1.1`, …); edit that file to move to a new line. To release an exact version, run the Release workflow by hand with a `version` input (`gh workflow run release.yml -f version=1.0.0`). A newer push cancels a release still in progress. The workflow needs these repository secrets:
