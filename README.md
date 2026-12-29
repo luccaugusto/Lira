@@ -25,10 +25,35 @@ make desktop-run   # run a debug build
 make desktop-test  # fmt, clippy and tests
 ```
 
-Install it one of two ways:
+### Installing the desktop app
 
-- Arch: `cd desktop/packaging/arch && makepkg -si` builds and installs `lira-desktop-git` (binary, launcher entry and icon).
-- Any Linux: download `lira-desktop-<version>-x86_64-linux.tar.gz` from the latest GitHub Release, extract it, put `lira` on your `PATH`, copy `dev.lira.Lira.desktop` to `~/.local/share/applications/` and `dev.lira.Lira.png` to `~/.local/share/icons/hicolor/256x256/apps/`.
+Each way installs the `lira` binary, a launcher entry and the icon. Start it from your app launcher or with `lira`.
+
+**From source (any Linux).** Install the dependencies above, then from the repository root:
+
+```sh
+make desktop-install     # builds as you, then asks for your password to copy into /usr/local
+make desktop-uninstall   # removes it again
+```
+
+Run it as yourself, not with `sudo make`: the build must not run as root. `DESKTOP_PREFIX=/usr` installs elsewhere.
+
+**Arch package.** Builds from the latest `main` and installs `lira-desktop-git`, so pacman can update and remove it:
+
+```sh
+cd desktop/packaging/arch && makepkg -si
+```
+
+**Release tarball (any Linux, no Rust needed).** You still need `mpv` (for libmpv), `libxkbcommon` and `fontconfig`. Download `lira-desktop-<version>-x86_64-linux.tar.gz` from the latest GitHub Release, then:
+
+```sh
+tar -xzf lira-desktop-*-x86_64-linux.tar.gz && cd lira-desktop-*-x86_64-linux
+sudo install -Dm755 lira /usr/local/bin/lira
+sudo install -Dm644 dev.lira.Lira.desktop /usr/local/share/applications/dev.lira.Lira.desktop
+sudo install -Dm644 dev.lira.Lira.png /usr/local/share/icons/hicolor/256x256/apps/dev.lira.Lira.png
+```
+
+If the launcher shows no icon, restart it; some launchers cache icons.
 
 ## Release signing
 
