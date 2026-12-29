@@ -28,7 +28,7 @@ make desktop-test  # fmt, clippy and tests
 Install it one of two ways:
 
 - Arch: `cd desktop/packaging/arch && makepkg -si` builds and installs `lira-desktop-git` (binary, launcher entry and icon).
-- Any Linux: download `lira-desktop-<version>-x86_64-linux.tar.gz` from the latest GitHub Release, extract it, put `lira` on your `PATH`, copy `dev.lira.Lira.desktop` to `~/.local/share/applications/` and `dev.lira.Lira.png` to `~/.local/share/icons/hicolor/1024x1024/apps/`.
+- Any Linux: download `lira-desktop-<version>-x86_64-linux.tar.gz` from the latest GitHub Release, extract it, put `lira` on your `PATH`, copy `dev.lira.Lira.desktop` to `~/.local/share/applications/` and `dev.lira.Lira.png` to `~/.local/share/icons/hicolor/256x256/apps/`.
 
 ## Release signing
 

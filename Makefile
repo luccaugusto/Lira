@@ -51,10 +51,13 @@ desktop-run:
 desktop-install: desktop
 	$(SUDO) install -Dm755 desktop/target/release/lira $(DESTDIR)$(DESKTOP_PREFIX)/bin/lira
 	$(SUDO) install -Dm644 desktop/packaging/dev.lira.Lira.desktop $(DESTDIR)$(DESKTOP_PREFIX)/share/applications/dev.lira.Lira.desktop
-	$(SUDO) install -Dm644 art/icon.png $(DESTDIR)$(DESKTOP_PREFIX)/share/icons/hicolor/1024x1024/apps/dev.lira.Lira.png
+	for size in 256 512; do \
+		$(SUDO) install -Dm644 desktop/packaging/icons/dev.lira.Lira-$$size.png $(DESTDIR)$(DESKTOP_PREFIX)/share/icons/hicolor/$${size}x$${size}/apps/dev.lira.Lira.png; \
+	done
 	-$(SUDO) update-desktop-database -q $(DESTDIR)$(DESKTOP_PREFIX)/share/applications
 
 desktop-uninstall:
 	$(SUDO) rm -f $(DESTDIR)$(DESKTOP_PREFIX)/bin/lira \
 		$(DESTDIR)$(DESKTOP_PREFIX)/share/applications/dev.lira.Lira.desktop \
-		$(DESTDIR)$(DESKTOP_PREFIX)/share/icons/hicolor/1024x1024/apps/dev.lira.Lira.png
+		$(DESTDIR)$(DESKTOP_PREFIX)/share/icons/hicolor/256x256/apps/dev.lira.Lira.png \
+		$(DESTDIR)$(DESKTOP_PREFIX)/share/icons/hicolor/512x512/apps/dev.lira.Lira.png

@@ -105,6 +105,6 @@ jobs:
           dir="lira-desktop-$version-x86_64-linux"
           mkdir "$dir"
           cp desktop/target/release/lira desktop/packaging/dev.lira.Lira.desktop "$dir/"
-          cp art/icon.png "$dir/dev.lira.Lira.png"
+          cp desktop/packaging/icons/dev.lira.Lira-256.png "$dir/dev.lira.Lira.png"
           tar -czf "$dir.tar.gz" "$dir"
           gh release upload "$tag" "$dir.tar.gz"

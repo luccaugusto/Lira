@@ -37,7 +37,8 @@ package() {
   install -Dm755 desktop/target/release/lira "$pkgdir/usr/bin/lira"
   install -Dm644 desktop/packaging/dev.lira.Lira.desktop \
     "$pkgdir/usr/share/applications/dev.lira.Lira.desktop"
-  # art/icon.png is 1024 px, not 256 px.
-  install -Dm644 art/icon.png \
-    "$pkgdir/usr/share/icons/hicolor/1024x1024/apps/dev.lira.Lira.png"
+  for size in 256 512; do
+    install -Dm644 "desktop/packaging/icons/dev.lira.Lira-$size.png" \
+      "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/dev.lira.Lira.png"
+  done
 }
