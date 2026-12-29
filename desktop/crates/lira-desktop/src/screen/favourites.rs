@@ -170,4 +170,12 @@ impl Message {
             _ => None,
         }
     }
+
+    /// The change to the library that the songs tab asked for.
+    pub fn edit(&self) -> Option<&crate::message::Edit> {
+        match self {
+            Message::Songs(crate::library::Message::Edit(edit)) => Some(edit),
+            _ => None,
+        }
+    }
 }

@@ -1,4 +1,4 @@
-//! One song in a list: cover or track number, title, artists, download state, favourite mark
+//! One song in a list: cover or track number, title, artists, download state, favourite heart
 //! and duration. Greyed out and inert while it can't be played (offline and not downloaded).
 //! Right-clicking it opens its menu.
 
@@ -12,6 +12,7 @@ use iced::{Alignment, Color, Element, Fill, Theme};
 use lira_core::model::Track;
 
 use crate::covers::CoverKey;
+use crate::message::Edit;
 use crate::widget::cover::cover;
 
 /// Every row is exactly this tall, as the virtual list needs.
@@ -41,6 +42,13 @@ pub fn cover_key(track: &Track) -> Option<CoverKey> {
     ))
 }
 
+enum Heart<M> {
+    /// A mark shown only on favourites.
+    Mark,
+    /// A button that turns the mark over; disabled without a message.
+    Button(Option<M>),
+}
+
 enum Leading<'a> {
     Cover(Option<&'a Handle>),
     Number(u32),
@@ -54,6 +62,8 @@ pub struct TrackRow<'a, M> {
     show_artist: bool,
     on_press: Option<M>,
     on_add_to_queue: Option<M>,
+    heart: Heart<M>,
+    on_add_to_playlist: Option<M>,
 }
 
 pub fn track_row<M>(
@@ -69,6 +79,8 @@ pub fn track_row<M>(
         show_artist: true,
         on_press: None,
         on_add_to_queue: None,
+        heart: Heart::Mark,
+        on_add_to_playlist: None,
     }
 }
 
@@ -101,6 +113,16 @@ impl<'a, M> TrackRow<'a, M> {
         self.on_add_to_queue = Some(message);
         self
     }
+
+    /// A heart that turns the song's favourite mark over and "Add to playlist" in the row's
+    /// menu, both sending `wrap`ped [`Edit`]s; the heart is disabled and the menu item gone when
+    /// not `editable`.
+    pub fn edits(mut self, editable: bool, wrap: impl Fn(Edit) -> M) -> Self {
+        let track = self.track;
+        self.heart = Heart::Button(editable.then(|| wrap(Edit::toggle_favorite(track))));
+        self.on_add_to_playlist = editable.then(|| wrap(Edit::add_to_playlist([track])));
+        self
+    }
 }
 
 impl<'a, M: Clone + 'a> From<TrackRow<'a, M>> for Element<'a, M> {
@@ -113,6 +135,8 @@ impl<'a, M: Clone + 'a> From<TrackRow<'a, M>> for Element<'a, M> {
             show_artist,
             on_press,
             on_add_to_queue,
+            heart,
+            on_add_to_playlist,
         } = track_row;
         let alpha = if playable { 1.0 } else { DISABLED_ALPHA };
         let faded = move |base: fn(&Theme) -> Color| {
@@ -156,8 +180,24 @@ impl<'a, M: Clone + 'a> From<TrackRow<'a, M>> for Element<'a, M> {
             };
             trailing = trailing.push(text(mark).style(faded(color)));
         }
-        if track.is_favorite {
-            trailing = trailing.push(text("♥").style(faded(accent)));
+        match heart {
+            Heart::Mark if track.is_favorite => {
+                trailing = trailing.push(text("♥").style(faded(accent)));
+            }
+            Heart::Mark => {}
+            Heart::Button(message) => {
+                let (mark, color): (&str, fn(&Theme) -> Color) = if track.is_favorite {
+                    ("♥", accent)
+                } else {
+                    ("♡", muted)
+                };
+                trailing = trailing.push(
+                    button(text(mark).style(faded(color)))
+                        .padding([0, 4])
+                        .style(button::text)
+                        .on_press_maybe(message),
+                );
+            }
         }
         if let Some(duration) = track.duration_ms {
             trailing = trailing.push(text(format_duration(duration)).size(13).style(faded(muted)));
@@ -178,9 +218,16 @@ impl<'a, M: Clone + 'a> From<TrackRow<'a, M>> for Element<'a, M> {
             .padding([0, 12])
             .style(button::text)
             .on_press_maybe(on_press.filter(|_| playable));
-        match on_add_to_queue.filter(|_| playable) {
-            Some(add) => context_menu::context_menu(row, menu([("Add to queue", add)])),
-            None => row.into(),
+        let items: Vec<(&str, M)> = on_add_to_queue
+            .filter(|_| playable)
+            .map(|add| ("Add to queue", add))
+            .into_iter()
+            .chain(on_add_to_playlist.map(|add| ("Add to playlist", add)))
+            .collect();
+        if items.is_empty() {
+            row.into()
+        } else {
+            context_menu::context_menu(row, menu(items))
         }
     }
 }

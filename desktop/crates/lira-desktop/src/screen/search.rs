@@ -11,7 +11,7 @@ use lira_core::store::search::SearchResults;
 
 use crate::covers::{CoverCache, CoverKey};
 use crate::library::library_changes;
-use crate::message::Playback;
+use crate::message::{Edit, Playback};
 use crate::navigation::Page;
 use crate::screen::{albums, artists};
 use crate::services::Services;
@@ -53,6 +53,8 @@ pub enum Message {
     Play(usize),
     /// A change to what plays; the app handles it.
     Playback(Playback),
+    /// A change to the library on the server; the app handles it.
+    Edit(Edit),
 }
 
 pub struct Search {
@@ -125,7 +127,7 @@ impl Search {
                 Some(playback) => Task::done(Message::Playback(playback)),
                 None => Task::none(),
             },
-            Message::Open(_) | Message::Playback(_) => Task::none(),
+            Message::Open(_) | Message::Playback(_) | Message::Edit(_) => Task::none(),
         }
     }
 
@@ -179,6 +181,7 @@ impl Search {
                         .on_add_to_queue(Message::Playback(Playback::AddToQueue(vec![
                             track.clone(),
                         ])))
+                        .edits(!playability.is_offline(), Message::Edit)
                         .into()
                 }),
             ));

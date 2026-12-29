@@ -1,14 +1,15 @@
-//! The bar along the bottom of the window: the song playing now, its controls, the volume and
-//! the queue toggle; and the strip above it while offline.
+//! The bar along the bottom of the window: the song playing now with its heart, its controls,
+//! the volume and the queue toggle; and the strip above it while offline.
 
 use iced::widget::{button, column, container, row, slider, text};
 use iced::{Alignment, Element, Fill, Task};
+use lira_core::favorites::FavoriteKind;
 use lira_core::playback::PlaybackState;
 use lira_core::queue::RepeatMode;
 
 use crate::covers::{CoverCache, CoverKey};
 use crate::library::muted;
-use crate::message::Playback;
+use crate::message::{Edit, Playback};
 use crate::widget::cover::{self, Covers, cover};
 use crate::widget::track_row::format_duration;
 
@@ -40,6 +41,8 @@ pub enum Message {
     OpenAlbum(String),
     /// Handled by the app.
     ToggleQueue,
+    /// Handled by the app.
+    Edit(Edit),
     Cover(cover::Loaded),
 }
 
@@ -71,11 +74,19 @@ impl PlayerBar {
                 None
             }
             Message::Control(playback) => Some(playback),
-            Message::OpenAlbum(_) | Message::ToggleQueue => None,
+            Message::OpenAlbum(_) | Message::ToggleQueue | Message::Edit(_) => None,
         }
     }
 
-    pub fn view<'a>(&'a self, state: &'a PlaybackState, queue_open: bool) -> Element<'a, Message> {
+    /// `favorite` is whether the song playing now is a favourite; its heart is disabled when not
+    /// `editable`.
+    pub fn view<'a>(
+        &'a self,
+        state: &'a PlaybackState,
+        queue_open: bool,
+        favorite: bool,
+        editable: bool,
+    ) -> Element<'a, Message> {
         let current = state.current().map(|entry| &entry.item);
         let handle = current_cover(state).and_then(|key| self.covers.get(&key));
 
@@ -97,10 +108,26 @@ impl PlayerBar {
                 container(text(words).style(muted)).width(Fill).into()
             }
         };
-        let now = row![cover(handle, COVER, 1.0), song]
+        let mut now = row![cover(handle, COVER, 1.0), song]
             .spacing(12)
             .align_y(Alignment::Center)
             .width(Fill);
+        if let Some(track) = current {
+            let toggle = Edit::Favorite {
+                kind: FavoriteKind::Track,
+                id: track.id.clone(),
+                on: !favorite,
+            };
+            now = now.push(
+                button(text(if favorite { "♥" } else { "♡" }))
+                    .style(if favorite {
+                        button::primary
+                    } else {
+                        button::text
+                    })
+                    .on_press_maybe(editable.then_some(Message::Edit(toggle))),
+            );
+        }
 
         let playing = current.is_some();
         let control = |label: &'a str, playback: Playback| {

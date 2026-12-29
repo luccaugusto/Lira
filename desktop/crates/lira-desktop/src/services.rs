@@ -8,19 +8,23 @@ use std::time::Duration;
 use anyhow::Context;
 use lira_core::clock::SystemClock;
 use lira_core::connectivity::Connectivity;
+use lira_core::favorites::Favorites;
 use lira_core::history::{PlayHistory, PlayHistoryUploader};
 use lira_core::model::{Account, PlayReport, Track};
 use lira_core::playability::{self, Playability};
 use lira_core::playback::{CoordinatorDeps, PlaybackCoordinator, PlaybackHandle, PlaybackState};
+use lira_core::playlists::PlaylistEditor;
 use lira_core::report::PlayReporter;
 use lira_core::server::{
-    Location, Locator, PlayHistoryServer, PlayReportServer, ReplayGain, ServerError,
+    FavoriteServer, Location, Locator, PlayHistoryServer, PlayReportServer, PlaylistServer,
+    ReplayGain, ServerError,
 };
 use lira_core::session::{AddressLookup, SessionManager, SessionServer};
 use lira_core::store::Store;
 use lira_core::sync::{DEFAULT_SYNC_PERIOD, LibrarySync, SyncRunner};
 use lira_jellyfin::client::{DeviceInfo, JellyfinClient};
 use lira_jellyfin::connect::{JellyfinReachability, ServerLookup};
+use lira_jellyfin::edits::JellyfinEdits;
 use lira_jellyfin::library::JellyfinLibrarySource;
 use lira_jellyfin::play::JellyfinPlayServer;
 use tokio::sync::{mpsc, watch};
@@ -57,6 +61,8 @@ pub struct Services {
     /// `None` when the audio backend couldn't start; `playback_error` says why.
     pub playback: Option<PlaybackHandle>,
     pub playback_error: Option<String>,
+    pub favorites: Favorites,
+    pub playlists: PlaylistEditor,
 }
 
 impl Services {
@@ -81,6 +87,13 @@ impl Services {
             Arc::new(JellyfinCovers::new(client.clone())),
             None,
         );
+
+        let edits = Arc::new(SignedInEdits {
+            client: client.clone(),
+            account: session.account(),
+        });
+        let favorites = Favorites::new(store.clone(), edits.clone());
+        let playlists = PlaylistEditor::new(edits, store.clone());
 
         let library_source = Arc::new(SignedInSource::default());
         let sync = Arc::new(SyncRunner::new(
@@ -156,6 +169,8 @@ impl Services {
             network,
             playback,
             playback_error,
+            favorites,
+            playlists,
         })
     }
 
@@ -245,14 +260,19 @@ struct SignedInPlayServer {
 
 impl SignedInPlayServer {
     fn server(&self) -> Result<JellyfinPlayServer, ServerError> {
-        let user_id = self
-            .account
-            .borrow()
-            .as_ref()
-            .map(|account| account.user_id.clone())
-            .ok_or_else(|| ServerError::Other("Not signed in.".into()))?;
-        Ok(JellyfinPlayServer::new(self.client.clone(), user_id))
+        Ok(JellyfinPlayServer::new(
+            self.client.clone(),
+            signed_in_user(&self.account)?,
+        ))
     }
+}
+
+fn signed_in_user(account: &watch::Receiver<Option<Account>>) -> Result<String, ServerError> {
+    account
+        .borrow()
+        .as_ref()
+        .map(|account| account.user_id.clone())
+        .ok_or_else(|| ServerError::Other("Not signed in.".into()))
 }
 
 #[async_trait::async_trait]
@@ -266,6 +286,39 @@ impl PlayReportServer for SignedInPlayServer {
 impl PlayHistoryServer for SignedInPlayServer {
     async fn mark_played(&self, track_id: &str, played_at_ms: i64) -> Result<(), ServerError> {
         self.server()?.mark_played(track_id, played_at_ms).await
+    }
+}
+
+/// Favourite and playlist changes for whoever is signed in.
+struct SignedInEdits {
+    client: JellyfinClient,
+    account: watch::Receiver<Option<Account>>,
+}
+
+impl SignedInEdits {
+    fn server(&self) -> Result<JellyfinEdits, ServerError> {
+        Ok(JellyfinEdits::new(
+            self.client.clone(),
+            signed_in_user(&self.account)?,
+        ))
+    }
+}
+
+#[async_trait::async_trait]
+impl FavoriteServer for SignedInEdits {
+    async fn set_favorite(&self, item_id: &str, on: bool) -> Result<(), ServerError> {
+        self.server()?.set_favorite(item_id, on).await
+    }
+}
+
+#[async_trait::async_trait]
+impl PlaylistServer for SignedInEdits {
+    async fn create(&self, name: &str, track_ids: &[String]) -> Result<String, ServerError> {
+        self.server()?.create(name, track_ids).await
+    }
+
+    async fn add(&self, playlist_id: &str, track_ids: &[String]) -> Result<(), ServerError> {
+        self.server()?.add(playlist_id, track_ids).await
     }
 }
 

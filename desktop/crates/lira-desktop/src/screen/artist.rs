@@ -2,6 +2,7 @@
 
 use iced::widget::{Space, column, container, row, scrollable, text};
 use iced::{Element, Fill, Subscription, Task};
+use lira_core::favorites::FavoriteKind;
 use lira_core::model::{AccountId, Track};
 use lira_core::playability::Playability;
 use lira_core::store::Store;
@@ -9,8 +10,9 @@ use lira_core::store::library::ArtistDetail;
 
 use crate::covers::{CoverCache, CoverKey};
 use crate::library::{count_label, image_key, library_changes, muted};
-use crate::message::Playback;
+use crate::message::{Edit, Playback};
 use crate::navigation::Page;
+use crate::screen::album::favorite_button;
 use crate::screen::albums;
 use crate::services::Services;
 use crate::widget::cover::{self, Covers, cover};
@@ -32,6 +34,8 @@ pub enum Message {
     Play(usize),
     /// A change to what plays; the app handles it.
     Playback(Playback),
+    /// A change to the library on the server; the app handles it.
+    Edit(Edit),
 }
 
 enum Load {
@@ -99,7 +103,7 @@ impl ArtistPage {
                 Load::Loaded(detail) => Task::done(Message::Playback(artist_play(detail, index))),
                 _ => Task::none(),
             },
-            Message::Open(_) | Message::Playback(_) => Task::none(),
+            Message::Open(_) | Message::Playback(_) | Message::Edit(_) => Task::none(),
         }
     }
 
@@ -115,12 +119,17 @@ impl ArtistPage {
             Load::Loaded(detail) => detail,
         };
         let artist = &detail.artist;
+        let editable = !playability.is_offline();
         let handle = header_cover(detail).and_then(|key| self.covers.get(&key));
         let header = row![
             cover(handle, COVER, 1.0),
             column![
                 text(&artist.name).size(28),
                 text(count_label(detail.albums.len() as i64, "album", "albums")).style(muted),
+                favorite_button(
+                    artist.is_favorite,
+                    editable.then(|| Message::Edit(artist_favorite(detail))),
+                ),
             ]
             .spacing(6),
         ]
@@ -154,6 +163,7 @@ impl ArtistPage {
                             .on_add_to_queue(Message::Playback(Playback::AddToQueue(vec![
                                 track.clone(),
                             ])))
+                            .edits(editable, Message::Edit)
                             .into()
                     })));
         }
@@ -176,6 +186,15 @@ fn artist_play(detail: &ArtistDetail, index: usize) -> Playback {
         tracks: detail.tracks.clone(),
         start: Some(index),
         source: detail.artist.name.clone(),
+    }
+}
+
+/// Turns the artist's favourite mark over.
+fn artist_favorite(detail: &ArtistDetail) -> Edit {
+    Edit::Favorite {
+        kind: FavoriteKind::Artist,
+        id: detail.artist.id.clone(),
+        on: !detail.artist.is_favorite,
     }
 }
 
@@ -249,6 +268,18 @@ mod tests {
         assert_eq!(tracks.len(), MAX_SONGS + 5);
         assert_eq!(start, Some(3));
         assert_eq!(source, "Radiohead");
+    }
+
+    #[test]
+    fn the_heart_turns_the_artists_mark_over() {
+        assert_eq!(
+            artist_favorite(&detail(0)),
+            Edit::Favorite {
+                kind: FavoriteKind::Artist,
+                id: "r1".into(),
+                on: true,
+            }
+        );
     }
 
     #[test]

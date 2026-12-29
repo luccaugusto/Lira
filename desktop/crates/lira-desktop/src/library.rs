@@ -20,7 +20,7 @@ use lira_core::store::{Store, StoreError, Topic};
 
 use crate::app::throttled_watch;
 use crate::covers::{CoverCache, CoverKey};
-use crate::message::Playback;
+use crate::message::{Edit, Playback};
 use crate::navigation::Page;
 use crate::services::Services;
 use crate::widget::cover::{self, Covers, cover};
@@ -90,6 +90,15 @@ pub trait Source: Clone + Send + Sync + 'static {
     ) -> Option<BoxFuture<'static, Result<Playback, StoreError>>> {
         None
     }
+    /// The ids of every song the list shows, for adding them all to a playlist; `None` for lists
+    /// that don't offer it.
+    fn track_ids(
+        &self,
+        _store: Store,
+        _account: AccountId,
+    ) -> Option<BoxFuture<'static, Result<Vec<String>, StoreError>>> {
+        None
+    }
 }
 
 /// Where a song list starts playing.
@@ -113,10 +122,15 @@ pub enum Message<T> {
     /// A row asked for a page; the app handles it.
     Open(Page),
     Play(PlayFrom),
-    PlayFailed(String),
+    /// Playing or collecting the list's songs failed.
+    Failed(String),
     /// A change to what plays; the app handles it.
     Playback(Playback),
     DownloadedOnly(bool),
+    /// Collects the list's songs to add them to a playlist.
+    AddAllToPlaylist,
+    /// A change to the library on the server; the app handles it.
+    Edit(Edit),
 }
 
 pub struct LibraryList<S: Source> {
@@ -207,11 +221,20 @@ impl<S: Source> LibraryList<S> {
             Message::Play(from) => match self.source.play(store.clone(), self.account, from) {
                 Some(songs) => Task::perform(songs, |result| match result {
                     Ok(playback) => Message::Playback(playback),
-                    Err(error) => Message::PlayFailed(error.to_string()),
+                    Err(error) => Message::Failed(error.to_string()),
                 }),
                 None => Task::none(),
             },
-            Message::PlayFailed(error) => {
+            Message::AddAllToPlaylist => {
+                let Some(ids) = self.source.track_ids(store.clone(), self.account) else {
+                    return Task::none();
+                };
+                Task::perform(ids, |result| match result {
+                    Ok(ids) => Message::Edit(Edit::AddToPlaylist(ids)),
+                    Err(error) => Message::Failed(error.to_string()),
+                })
+            }
+            Message::Failed(error) => {
                 self.error = Some(error);
                 Task::none()
             }
@@ -229,7 +252,7 @@ impl<S: Source> LibraryList<S> {
                     operation::scroll_to(self.scroll_id(), top),
                 ])
             }
-            Message::Open(_) | Message::Playback(_) => Task::none(),
+            Message::Open(_) | Message::Playback(_) | Message::Edit(_) => Task::none(),
         }
     }
 

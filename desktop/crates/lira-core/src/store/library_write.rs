@@ -277,6 +277,61 @@ impl Store {
         Ok(())
     }
 
+    /// Sets one item's favourite mark; playlists have no mark and are ignored.
+    pub async fn set_favorite(
+        &self,
+        account: AccountId,
+        kind: LibraryKind,
+        id: String,
+        on: bool,
+    ) -> Result<(), StoreError> {
+        if kind == LibraryKind::Playlists {
+            return Ok(());
+        }
+        self.call(move |conn| {
+            conn.execute(
+                &format!(
+                    "UPDATE {} SET is_favorite = ?3 WHERE account_id = ?1 AND id = ?2",
+                    table(kind)
+                ),
+                (account, &id, on),
+            )
+            .map(|_| ())
+        })
+        .await?;
+        self.bump(Topic::Library);
+        Ok(())
+    }
+
+    /// Adds `track_ids` after the playlist's last item, in order.
+    pub async fn append_playlist_items(
+        &self,
+        account: AccountId,
+        playlist_id: String,
+        track_ids: Vec<String>,
+    ) -> Result<(), StoreError> {
+        self.call(move |conn| {
+            let tx = conn.transaction()?;
+            let start: i64 = tx.query_row(
+                "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_items WHERE account_id = ?1 AND playlist_id = ?2",
+                (account, &playlist_id),
+                |r| r.get(0),
+            )?;
+            {
+                let mut stmt = tx.prepare(
+                    "INSERT INTO playlist_items (account_id, playlist_id, position, track_id) VALUES (?1, ?2, ?3, ?4)",
+                )?;
+                for (offset, track_id) in track_ids.iter().enumerate() {
+                    stmt.execute((account, &playlist_id, start + offset as i64, track_id))?;
+                }
+            }
+            tx.commit()
+        })
+        .await?;
+        self.bump(Topic::Library);
+        Ok(())
+    }
+
     pub async fn replace_playlist_items(
         &self,
         account: AccountId,
@@ -336,5 +391,140 @@ impl Store {
             .map(|_| ())
         })
         .await
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::history::tests::add_account;
+
+    pub(crate) fn track(id: &str) -> Track {
+        Track {
+            id: id.into(),
+            name: id.into(),
+            album_id: None,
+            album_name: None,
+            artist_names: "Artist".into(),
+            disc_number: None,
+            track_number: None,
+            duration_ms: None,
+            image_item_id: None,
+            image_tag: None,
+            is_favorite: false,
+            date_created: None,
+        }
+    }
+
+    pub(crate) async fn is_favorite(
+        store: &Store,
+        account: AccountId,
+        kind: LibraryKind,
+        id: &str,
+    ) -> bool {
+        let (sql, id) = (
+            format!(
+                "SELECT is_favorite FROM {} WHERE account_id = ?1 AND id = ?2",
+                table(kind)
+            ),
+            id.to_owned(),
+        );
+        store
+            .call(move |c| c.query_row(&sql, (account, &id), |r| r.get(0)))
+            .await
+            .unwrap()
+    }
+
+    /// The playlist's items as (position, track id), in position order.
+    pub(crate) async fn playlist_items(
+        store: &Store,
+        account: AccountId,
+        playlist_id: &str,
+    ) -> Vec<(i64, String)> {
+        let id = playlist_id.to_owned();
+        store
+            .call(move |c| {
+                c.prepare(
+                    "SELECT position, track_id FROM playlist_items
+                     WHERE account_id = ?1 AND playlist_id = ?2 ORDER BY position",
+                )?
+                .query_map((account, &id), |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect()
+            })
+            .await
+            .unwrap()
+    }
+
+    fn items(pairs: &[(i64, &str)]) -> Vec<(i64, String)> {
+        pairs.iter().map(|(p, id)| (*p, id.to_string())).collect()
+    }
+
+    #[tokio::test]
+    async fn set_favorite_changes_one_item_and_bumps_the_library() {
+        let store = Store::open_in_memory().unwrap();
+        let account = add_account(&store, "user").await;
+        store
+            .upsert_tracks(account, vec![track("t1"), track("t2")])
+            .await
+            .unwrap();
+        let changes = store.changes(Topic::Library);
+        let before = *changes.borrow();
+
+        store
+            .set_favorite(account, LibraryKind::Tracks, "t1".into(), true)
+            .await
+            .unwrap();
+
+        assert!(is_favorite(&store, account, LibraryKind::Tracks, "t1").await);
+        assert!(!is_favorite(&store, account, LibraryKind::Tracks, "t2").await);
+        assert!(*changes.borrow() > before);
+
+        store
+            .set_favorite(account, LibraryKind::Tracks, "t1".into(), false)
+            .await
+            .unwrap();
+        assert!(!is_favorite(&store, account, LibraryKind::Tracks, "t1").await);
+    }
+
+    #[tokio::test]
+    async fn set_favorite_touches_only_the_given_account() {
+        let store = Store::open_in_memory().unwrap();
+        let account = add_account(&store, "user").await;
+        let other = add_account(&store, "other").await;
+        store
+            .upsert_tracks(account, vec![track("t1")])
+            .await
+            .unwrap();
+        store.upsert_tracks(other, vec![track("t1")]).await.unwrap();
+
+        store
+            .set_favorite(account, LibraryKind::Tracks, "t1".into(), true)
+            .await
+            .unwrap();
+
+        assert!(!is_favorite(&store, other, LibraryKind::Tracks, "t1").await);
+    }
+
+    #[tokio::test]
+    async fn appended_items_follow_the_last_position() {
+        let store = Store::open_in_memory().unwrap();
+        let account = add_account(&store, "user").await;
+        store
+            .append_playlist_items(account, "p1".into(), vec!["a".into(), "b".into()])
+            .await
+            .unwrap();
+        assert_eq!(
+            playlist_items(&store, account, "p1").await,
+            items(&[(0, "a"), (1, "b")])
+        );
+
+        store
+            .append_playlist_items(account, "p1".into(), vec!["a".into(), "c".into()])
+            .await
+            .unwrap();
+        assert_eq!(
+            playlist_items(&store, account, "p1").await,
+            items(&[(0, "a"), (1, "b"), (2, "a"), (3, "c")])
+        );
     }
 }

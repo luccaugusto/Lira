@@ -7,7 +7,7 @@ use lira_core::playability::Playability;
 
 use crate::app::Section;
 use crate::library::LibraryList;
-use crate::message::Playback;
+use crate::message::{Edit, Playback};
 use crate::navigation::Page;
 use crate::screen::{
     album, albums, artist, artists, favourites, home, playlist, playlists, search, songs,
@@ -75,6 +75,21 @@ impl Message {
             | Message::Album(album::Message::Playback(playback))
             | Message::Artist(artist::Message::Playback(playback)) => Some(playback),
             Message::Favourites(message) => message.playback(),
+            _ => None,
+        }
+    }
+
+    /// The change to the library a screen asked for; the app makes it instead of routing the
+    /// message.
+    pub fn edit(&self) -> Option<&Edit> {
+        use crate::library::Message as List;
+        match self {
+            Message::Songs(List::Edit(edit))
+            | Message::Playlist(List::Edit(edit))
+            | Message::Search(search::Message::Edit(edit))
+            | Message::Album(album::Message::Edit(edit))
+            | Message::Artist(artist::Message::Edit(edit)) => Some(edit),
+            Message::Favourites(message) => message.edit(),
             _ => None,
         }
     }

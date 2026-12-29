@@ -3,6 +3,7 @@
 use iced::widget::image::Handle;
 use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Element, Fill, Subscription, Task};
+use lira_core::favorites::FavoriteKind;
 use lira_core::model::{AccountId, Track};
 use lira_core::playability::Playability;
 use lira_core::store::Store;
@@ -10,7 +11,7 @@ use lira_core::store::library::AlbumDetail;
 
 use crate::covers::{CoverCache, CoverKey};
 use crate::library::{PlayFrom, count_label, image_key, library_changes, muted};
-use crate::message::Playback;
+use crate::message::{Edit, Playback};
 use crate::navigation::Page;
 use crate::services::Services;
 use crate::widget::cover::{self, Covers, cover};
@@ -29,6 +30,8 @@ pub enum Message {
     Play(PlayFrom),
     /// A change to what plays; the app handles it.
     Playback(Playback),
+    /// A change to the library on the server; the app handles it.
+    Edit(Edit),
 }
 
 enum Load {
@@ -96,7 +99,7 @@ impl AlbumPage {
                 Load::Loaded(detail) => Task::done(Message::Playback(album_play(detail, from))),
                 _ => Task::none(),
             },
-            Message::Open(_) | Message::Playback(_) => Task::none(),
+            Message::Open(_) | Message::Playback(_) | Message::Edit(_) => Task::none(),
         }
     }
 
@@ -123,6 +126,7 @@ impl AlbumPage {
         if let Some(year) = album.year {
             facts = format!("{year} · {facts}");
         }
+        let editable = !playability.is_offline();
         let header = row![
             cover(handle, COVER, 1.0),
             column![
@@ -134,6 +138,16 @@ impl AlbumPage {
                     button(text("Shuffle"))
                         .style(button::secondary)
                         .on_press(Message::Play(PlayFrom::Shuffle)),
+                    favorite_button(
+                        album.is_favorite,
+                        editable.then(|| Message::Edit(album_favorite(detail))),
+                    ),
+                    button(text("Add to playlist"))
+                        .style(button::secondary)
+                        .on_press_maybe(
+                            (editable && !detail.tracks.is_empty())
+                                .then(|| Message::Edit(Edit::add_to_playlist(&detail.tracks))),
+                        ),
                 ]
                 .spacing(8),
             ]
@@ -146,6 +160,7 @@ impl AlbumPage {
                 .number(display_number(track, index))
                 .on_press(Message::Play(PlayFrom::Item(index)))
                 .on_add_to_queue(Message::Playback(Playback::AddToQueue(vec![track.clone()])))
+                .edits(editable, Message::Edit)
                 .into()
         }));
         scrollable(column![header, tracks].spacing(16).padding(16))
@@ -177,6 +192,28 @@ fn album_play(detail: &AlbumDetail, from: PlayFrom) -> Playback {
         },
         PlayFrom::Shuffle => Playback::Shuffle { tracks, source },
     }
+}
+
+/// Turns the album's favourite mark over.
+fn album_favorite(detail: &AlbumDetail) -> Edit {
+    Edit::Favorite {
+        kind: FavoriteKind::Album,
+        id: detail.album.id.clone(),
+        on: !detail.album.is_favorite,
+    }
+}
+
+/// A page header's heart: filled on a favourite, disabled without a message.
+pub fn favorite_button<'a, M: Clone + 'a>(on: bool, message: Option<M>) -> Element<'a, M> {
+    let label = if on { "♥ Favourite" } else { "♡ Favourite" };
+    button(text(label))
+        .style(if on {
+            button::primary
+        } else {
+            button::secondary
+        })
+        .on_press_maybe(message)
+        .into()
 }
 
 fn header_cover(detail: &AlbumDetail) -> Option<CoverKey> {
@@ -230,6 +267,24 @@ mod tests {
         assert_eq!(display_number(&track, 3), 4);
         track.track_number = Some(0);
         assert_eq!(display_number(&track, 1), 2);
+    }
+
+    #[test]
+    fn the_heart_turns_the_albums_mark_over() {
+        let mut detail = AlbumDetail {
+            album: crate::screen::albums::test_album("a1", "Album"),
+            artists: Vec::new(),
+            tracks: Vec::new(),
+        };
+        detail.album.is_favorite = true;
+        assert_eq!(
+            album_favorite(&detail),
+            Edit::Favorite {
+                kind: FavoriteKind::Album,
+                id: "a1".into(),
+                on: false,
+            }
+        );
     }
 
     #[test]
