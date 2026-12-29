@@ -38,8 +38,7 @@ async fn favourite_on_posts_and_off_deletes() {
             .and(query_param("userId", "user1"))
             .and(has_token)
             .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(json!({ "IsFavorite": verb == "POST" })),
+                ResponseTemplate::new(200).set_body_json(json!({ "IsFavorite": verb == "POST" })),
             )
             .expect(1)
             .mount(&mock)

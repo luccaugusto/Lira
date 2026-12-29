@@ -84,7 +84,13 @@ impl Source for PlaylistTracks {
             async move {
                 let detail = store.playlist_detail(account, &id).await?;
                 Ok(detail
-                    .map(|detail| detail.tracks.into_iter().map(|item| item.track.id).collect())
+                    .map(|detail| {
+                        detail
+                            .tracks
+                            .into_iter()
+                            .map(|item| item.track.id)
+                            .collect()
+                    })
                     .unwrap_or_default())
             }
             .boxed(),

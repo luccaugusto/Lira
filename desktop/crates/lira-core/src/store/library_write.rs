@@ -491,7 +491,10 @@ pub(crate) mod tests {
         let store = Store::open_in_memory().unwrap();
         let account = add_account(&store, "user").await;
         let other = add_account(&store, "other").await;
-        store.upsert_tracks(account, vec![track("t1")]).await.unwrap();
+        store
+            .upsert_tracks(account, vec![track("t1")])
+            .await
+            .unwrap();
         store.upsert_tracks(other, vec![track("t1")]).await.unwrap();
 
         store

@@ -198,7 +198,7 @@ mod tests {
                 .library_ids(f.account, LibraryKind::Playlists)
                 .await
                 .unwrap(),
-            [id.clone()]
+            std::slice::from_ref(&id)
         );
         assert!(f.items(&id).await.is_empty());
     }
@@ -261,12 +261,20 @@ mod tests {
         let f = Fixture::new().await;
         for status in [401, 403] {
             *f.server.fail.lock().unwrap() = Some(ServerError::Status(status));
-            let error = f.editor.add(f.account, "p1", &ids(&["a"])).await.unwrap_err();
+            let error = f
+                .editor
+                .add(f.account, "p1", &ids(&["a"]))
+                .await
+                .unwrap_err();
             assert!(matches!(error, PlaylistEditError::NotAllowed));
             assert_eq!(error.to_string(), "You can't change this playlist.");
         }
         *f.server.fail.lock().unwrap() = Some(ServerError::Status(500));
-        let error = f.editor.add(f.account, "p1", &ids(&["a"])).await.unwrap_err();
+        let error = f
+            .editor
+            .add(f.account, "p1", &ids(&["a"]))
+            .await
+            .unwrap_err();
         assert_eq!(error.to_string(), "The server answered with HTTP 500.");
     }
 }

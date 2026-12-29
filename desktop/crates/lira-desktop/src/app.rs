@@ -52,8 +52,8 @@ use std::time::Duration;
 
 use iced::futures::Stream;
 use iced::widget::{
-    Id, button, center, column, container, opaque, operation, progress_bar, row, rule, stack,
-    text, text_input,
+    Id, button, center, column, container, opaque, operation, progress_bar, row, rule, stack, text,
+    text_input,
 };
 use iced::{Color, Element, Fill, Subscription, Task, Theme, keyboard, window};
 use lira_core::favorites::FavoriteKind;
@@ -571,13 +571,11 @@ impl App {
             State::SignedIn(shell) => {
                 let mut middle = row![shell_view(shell, &self.sync, &self.playability)];
                 if self.queue_open {
-                    middle = middle
-                        .push(rule::vertical(1))
-                        .push(
-                            self.queue_panel
-                                .view(&self.playback, editable)
-                                .map(Message::Queue),
-                        );
+                    middle = middle.push(rule::vertical(1)).push(
+                        self.queue_panel
+                            .view(&self.playback, editable)
+                            .map(Message::Queue),
+                    );
                 }
                 let mut layout = column![container(middle).height(Fill)];
                 if self.playability.is_offline() {

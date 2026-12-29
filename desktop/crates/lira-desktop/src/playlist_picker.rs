@@ -38,7 +38,11 @@ pub struct PlaylistPicker {
 
 impl PlaylistPicker {
     /// The picker for adding `track_ids`, and the task that lists the playlists to pick from.
-    pub fn open(account: AccountId, track_ids: Vec<String>, store: &Store) -> (Self, Task<Message>) {
+    pub fn open(
+        account: AccountId,
+        track_ids: Vec<String>,
+        store: &Store,
+    ) -> (Self, Task<Message>) {
         let picker = Self {
             account,
             track_ids,
@@ -80,8 +84,7 @@ impl PlaylistPicker {
                     return Task::none();
                 }
                 self.start();
-                let (editor, account, ids) =
-                    (editor.clone(), self.account, self.track_ids.clone());
+                let (editor, account, ids) = (editor.clone(), self.account, self.track_ids.clone());
                 Task::perform(
                     async move { editor.create(account, &name, &ids).await },
                     |result| Message::Done(result.map_err(|error| error.to_string())),
@@ -92,8 +95,7 @@ impl PlaylistPicker {
                     return Task::none();
                 }
                 self.start();
-                let (editor, account, ids) =
-                    (editor.clone(), self.account, self.track_ids.clone());
+                let (editor, account, ids) = (editor.clone(), self.account, self.track_ids.clone());
                 Task::perform(
                     async move {
                         editor.add(account, &playlist_id, &ids).await?;
