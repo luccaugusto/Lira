@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, watch};
+use tokio::task::JoinHandle;
 
-use crate::model::AccountId;
+use crate::model::{Account, AccountId};
 use crate::server::PlayHistoryServer;
 use crate::store::Store;
 
@@ -63,6 +64,57 @@ impl PlayHistory {
                 }
             }
         }
+    }
+}
+
+/// Sends the [`PlayHistory`] when the app starts online, whenever the server can be reached again, and on
+/// [`PlayHistoryUploader::synced`]. Dropping it stops following the connection.
+pub struct PlayHistoryUploader {
+    history: PlayHistory,
+    task: JoinHandle<()>,
+}
+
+impl PlayHistoryUploader {
+    /// Must be called within a tokio runtime.
+    pub fn spawn(
+        history: PlayHistory,
+        mut account: watch::Receiver<Option<Account>>,
+        mut online: watch::Receiver<bool>,
+    ) -> Self {
+        let sender = history.clone();
+        let task = tokio::spawn(async move {
+            let mut last = None;
+            loop {
+                let signed_in = account.borrow_and_update().as_ref().map(|a| a.id);
+                let target = signed_in.filter(|_| *online.borrow_and_update());
+                if target != last {
+                    last = target;
+                    if let Some(account) = target {
+                        sender.send(account).await;
+                    }
+                }
+                let changed = tokio::select! {
+                    changed = account.changed() => changed,
+                    changed = online.changed() => changed,
+                };
+                if changed.is_err() {
+                    return;
+                }
+            }
+        });
+        Self { history, task }
+    }
+
+    /// A sync of `account` just succeeded: sends its pending plays in the background.
+    pub fn synced(&self, account: AccountId) {
+        let history = self.history.clone();
+        tokio::spawn(async move { history.send(account).await });
+    }
+}
+
+impl Drop for PlayHistoryUploader {
+    fn drop(&mut self) {
+        self.task.abort();
     }
 }
 
@@ -202,5 +254,102 @@ pub(crate) mod tests {
 
         assert_eq!(f.marked().len(), 120);
         assert!(pending_ids(&f.store, f.account).await.is_empty());
+    }
+
+    mod uploader {
+        use super::*;
+        use std::time::Duration;
+
+        async fn account(store: &Store, id: AccountId) -> Account {
+            store.account(id).await.unwrap().unwrap()
+        }
+
+        async fn sent(f: &Fixture, count: usize) {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+            while f.marked().len() < count {
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "sent {:?}, expected {count} plays",
+                    f.marked()
+                );
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+
+        #[tokio::test]
+        async fn sends_at_start_when_online() {
+            let f = Fixture::new().await;
+            f.history.record(f.account, "a", 1).await;
+            let signed_in = watch::channel(Some(account(&f.store, f.account).await)).0;
+            let online = watch::channel(true).0;
+
+            let _uploader = PlayHistoryUploader::spawn(
+                f.history.clone(),
+                signed_in.subscribe(),
+                online.subscribe(),
+            );
+
+            sent(&f, 1).await;
+            assert_eq!(f.marked(), pairs(&[("a", 1)]));
+        }
+
+        #[tokio::test]
+        async fn waits_while_offline_and_sends_when_back_online() {
+            let f = Fixture::new().await;
+            f.history.record(f.account, "a", 1).await;
+            f.history.record(f.account, "b", 2).await;
+            let signed_in = watch::channel(Some(account(&f.store, f.account).await)).0;
+            let online = watch::channel(false).0;
+            let _uploader = PlayHistoryUploader::spawn(
+                f.history.clone(),
+                signed_in.subscribe(),
+                online.subscribe(),
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert!(f.marked().is_empty());
+
+            online.send_replace(true);
+
+            sent(&f, 2).await;
+            assert_eq!(f.marked(), pairs(&[("a", 1), ("b", 2)]));
+            assert!(pending_ids(&f.store, f.account).await.is_empty());
+        }
+
+        #[tokio::test]
+        async fn sends_nothing_while_signed_out() {
+            let f = Fixture::new().await;
+            f.history.record(f.account, "a", 1).await;
+            let signed_in = watch::channel(None).0;
+            let online = watch::channel(true).0;
+            let _uploader = PlayHistoryUploader::spawn(
+                f.history.clone(),
+                signed_in.subscribe(),
+                online.subscribe(),
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert!(f.marked().is_empty());
+
+            signed_in.send_replace(Some(account(&f.store, f.account).await));
+
+            sent(&f, 1).await;
+        }
+
+        #[tokio::test]
+        async fn a_sync_sends_what_is_left() {
+            let f = Fixture::new().await;
+            let signed_in = watch::channel(Some(account(&f.store, f.account).await)).0;
+            let online = watch::channel(true).0;
+            let uploader = PlayHistoryUploader::spawn(
+                f.history.clone(),
+                signed_in.subscribe(),
+                online.subscribe(),
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            f.history.record(f.account, "a", 1).await;
+
+            uploader.synced(f.account);
+
+            sent(&f, 1).await;
+        }
     }
 }

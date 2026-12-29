@@ -6,6 +6,7 @@ use iced::Element;
 use iced::widget::image::Handle;
 use iced::widget::{button, column, row, text};
 use lira_core::model::AccountId;
+use lira_core::playability::Playability;
 use lira_core::store::library::{PlaylistDetail, PlaylistTrack};
 use lira_core::store::{Store, StoreError};
 
@@ -61,8 +62,9 @@ impl Source for PlaylistTracks {
         index: usize,
         item: &'a PlaylistTrack,
         cover: Option<&'a Handle>,
+        playability: &Playability,
     ) -> Element<'a, Message> {
-        track_row(&item.track, true, None)
+        track_row(&item.track, playability.is_playable(&item.track.id), None)
             .cover(cover)
             .on_press(Message::Play(PlayFrom::Item(index)))
             .on_add_to_queue(Message::Playback(Playback::AddToQueue(vec![
@@ -125,7 +127,7 @@ impl PlaylistPage {
         }
     }
 
-    pub fn view(&self) -> Element<'_, Message> {
+    pub fn view<'a>(&'a self, playability: &'a Playability) -> Element<'a, Message> {
         let count = self
             .list
             .total()
@@ -145,7 +147,7 @@ impl PlaylistPage {
                 .spacing(8),
             );
         }
-        column![header, self.list.view()].into()
+        column![header, self.list.view(playability)].into()
     }
 }
 

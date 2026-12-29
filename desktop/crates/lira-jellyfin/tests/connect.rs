@@ -1,6 +1,9 @@
 use futures::StreamExt;
+use lira_core::server::ServerReachability;
 use lira_jellyfin::client::{DeviceInfo, JellyfinClient};
-use lira_jellyfin::connect::{QuickConnectState, ServerInfo, ServerLookup, SignInResult};
+use lira_jellyfin::connect::{
+    JellyfinReachability, QuickConnectState, ServerInfo, ServerLookup, SignInResult,
+};
 use std::time::Duration;
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
@@ -322,4 +325,38 @@ async fn requests_carry_the_authorization_header() {
     ));
     c.set_token(Some("secret-token".into()));
     c.sign_out().await;
+}
+
+#[tokio::test]
+async fn a_server_that_answers_is_reachable() {
+    let mock = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/System/Info/Public"))
+        .respond_with(json(PUBLIC_INFO))
+        .mount(&mock)
+        .await;
+    let c = client(Some("tok"));
+    c.set_base_url(mock.uri());
+
+    assert!(JellyfinReachability::new(c).check().await);
+}
+
+#[tokio::test]
+async fn a_failing_refusing_or_missing_server_is_unreachable() {
+    let mock = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/System/Info/Public"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&mock)
+        .await;
+    let c = client(Some("tok"));
+
+    c.set_base_url(mock.uri());
+    assert!(!JellyfinReachability::new(c.clone()).check().await);
+
+    c.set_base_url("http://127.0.0.1:1");
+    assert!(!JellyfinReachability::new(c.clone()).check().await);
+
+    c.set_base_url("");
+    assert!(!JellyfinReachability::new(c).check().await);
 }

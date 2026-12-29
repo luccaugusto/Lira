@@ -1,4 +1,5 @@
 use lira_core::model::{Account, Track};
+use lira_core::playability::Playability;
 use lira_core::playback::{PlaybackHandle, PlaybackState};
 use lira_core::sync::SyncStatus;
 
@@ -30,6 +31,7 @@ pub enum Message {
     Account(account::Message),
     Playback(Playback),
     PlaybackChanged(PlaybackState),
+    PlayabilityChanged(Playability),
     Player(player_bar::Message),
     Queue(queue_panel::Message),
 }

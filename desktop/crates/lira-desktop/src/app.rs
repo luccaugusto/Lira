@@ -35,6 +35,10 @@
 //! plays with a [`Playback`] value; screens put it in their own message, which the app
 //! intercepts like a page request. The app alone sends them to the `PlaybackHandle`, and
 //! follows its state through [`watch`].
+//!
+//! **Offline.** The app follows the services' [`Playability`] and hands it to every view that
+//! shows songs, which grey out and disable the ones that can't play; while offline, a strip
+//! above the player bar says so.
 
 use std::hash::{Hash, Hasher};
 use std::time::Duration;
@@ -45,6 +49,7 @@ use iced::widget::{
 };
 use iced::{Element, Fill, Subscription, Task, Theme, keyboard, window};
 use lira_core::model::{Account, AccountId};
+use lira_core::playability::Playability;
 use lira_core::playback::PlaybackState;
 use lira_core::sync::SyncStatus;
 use tokio::sync::watch as tokio_watch;
@@ -109,6 +114,7 @@ pub struct App {
     sync: SyncStatus,
     sync_error: Option<String>,
     playback: PlaybackState,
+    playability: Playability,
     player: PlayerBar,
     queue_panel: QueuePanel,
     queue_open: bool,
@@ -210,6 +216,7 @@ impl App {
             sync: SyncStatus::Idle,
             sync_error: None,
             playback: PlaybackState::default(),
+            playability: Playability::default(),
             player: PlayerBar::default(),
             queue_panel: QueuePanel::default(),
             queue_open: false,
@@ -330,6 +337,10 @@ impl App {
                     .changed(&self.playback, &self.services.covers)
                     .map(Message::Player)
             }
+            Message::PlayabilityChanged(playability) => {
+                self.playability = playability;
+                Task::none()
+            }
             Message::Player(player_bar::Message::OpenAlbum(id)) => {
                 if let State::SignedIn(shell) = &mut self.state {
                     shell.open(Page::Album(id));
@@ -438,19 +449,23 @@ impl App {
             State::Starting => center(text("Lira").size(28)).into(),
             State::SignedOut(screen) => screen.view().map(Message::SignIn),
             State::SignedIn(shell) => {
-                let mut middle = row![shell_view(shell, &self.sync)];
+                let mut middle = row![shell_view(shell, &self.sync, &self.playability)];
                 if self.queue_open {
                     middle = middle
                         .push(rule::vertical(1))
                         .push(self.queue_panel.view(&self.playback).map(Message::Queue));
                 }
-                column![
-                    container(middle).height(Fill),
-                    self.player
-                        .view(&self.playback, self.queue_open)
-                        .map(Message::Player),
-                ]
-                .into()
+                let mut layout = column![container(middle).height(Fill)];
+                if self.playability.is_offline() {
+                    layout = layout.push(player_bar::offline_strip());
+                }
+                layout
+                    .push(
+                        self.player
+                            .view(&self.playback, self.queue_open)
+                            .map(Message::Player),
+                    )
+                    .into()
             }
         };
         let mut banners = column![];
@@ -495,6 +510,8 @@ impl App {
             }
         });
         let close = window::close_requests().map(|_| Message::Quit);
+        let playability = watch("playability", self.services.playability.clone())
+            .map(Message::PlayabilityChanged);
         let playback = match &self.services.playback {
             Some(handle) => watch("playback", handle.state()).map(Message::PlaybackChanged),
             None => Subscription::none(),
@@ -523,7 +540,7 @@ impl App {
             ]),
             _ => Subscription::none(),
         };
-        Subscription::batch([keys, close, playback, account, shell])
+        Subscription::batch([keys, close, playback, playability, account, shell])
     }
 }
 
@@ -545,7 +562,11 @@ fn banner<'a>(message: &'a str, action: &'a str, on_press: Message) -> Element<'
     .into()
 }
 
-fn shell_view<'a>(shell: &'a Shell, sync: &SyncStatus) -> Element<'a, Message> {
+fn shell_view<'a>(
+    shell: &'a Shell,
+    sync: &SyncStatus,
+    playability: &'a Playability,
+) -> Element<'a, Message> {
     let entries = Section::ALL.iter().map(|&section| {
         let style = if section == shell.section {
             button::primary
@@ -575,7 +596,7 @@ fn shell_view<'a>(shell: &'a Shell, sync: &SyncStatus) -> Element<'a, Message> {
         content => {
             let id = entry.id;
             content
-                .view()
+                .view(playability)
                 .map(move |message| Message::Content(id, message))
         }
     };

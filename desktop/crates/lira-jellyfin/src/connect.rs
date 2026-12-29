@@ -8,7 +8,9 @@ use crate::dto::{
 use futures::Stream;
 use lira_core::address::server_address_candidates;
 use lira_core::model::{Secret, Session};
+use lira_core::server::ServerReachability;
 use reqwest::{Method, Response, StatusCode};
+use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerInfo {
@@ -206,6 +208,37 @@ impl JellyfinClient {
     /// Ends the server-side session. Failures are ignored.
     pub async fn sign_out(&self) {
         let _ = self.request(Method::POST, "/Sessions/Logout").send().await;
+    }
+}
+
+const REACHABILITY_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// Checks the signed-in server through the client's current address.
+#[derive(Clone)]
+pub struct JellyfinReachability {
+    client: JellyfinClient,
+}
+
+impl JellyfinReachability {
+    pub fn new(client: JellyfinClient) -> Self {
+        Self { client }
+    }
+}
+
+#[async_trait::async_trait]
+impl ServerReachability for JellyfinReachability {
+    async fn check(&self) -> bool {
+        if self.client.base_url().is_empty() {
+            return false;
+        }
+        let sent = self
+            .client
+            .request(Method::GET, "/System/Info/Public")
+            .send();
+        match tokio::time::timeout(REACHABILITY_TIMEOUT, sent).await {
+            Ok(Ok(response)) => response.status().is_success(),
+            _ => false,
+        }
     }
 }
 

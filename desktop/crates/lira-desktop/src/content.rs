@@ -3,6 +3,7 @@
 use iced::widget::{center, text};
 use iced::{Element, Subscription, Task};
 use lira_core::model::AccountId;
+use lira_core::playability::Playability;
 
 use crate::app::Section;
 use crate::library::LibraryList;
@@ -167,18 +168,19 @@ impl Content {
         }
     }
 
-    pub fn view(&self) -> Element<'_, Message> {
+    /// Song rows are greyed out and inert where `playability` says they can't play.
+    pub fn view<'a>(&'a self, playability: &'a Playability) -> Element<'a, Message> {
         match self {
             Content::Home(screen) => screen.view().map(Message::Home),
-            Content::Albums(screen) => screen.view().map(Message::Albums),
-            Content::Artists(screen) => screen.view().map(Message::Artists),
-            Content::Songs(screen) => screen.view().map(Message::Songs),
-            Content::Playlists(screen) => screen.view().map(Message::Playlists),
-            Content::Favourites(screen) => screen.view().map(Message::Favourites),
-            Content::Search(screen) => screen.view().map(Message::Search),
-            Content::Album(screen) => screen.view().map(Message::Album),
-            Content::Artist(screen) => screen.view().map(Message::Artist),
-            Content::Playlist(screen) => screen.view().map(Message::Playlist),
+            Content::Albums(screen) => screen.view(playability).map(Message::Albums),
+            Content::Artists(screen) => screen.view(playability).map(Message::Artists),
+            Content::Songs(screen) => screen.view(playability).map(Message::Songs),
+            Content::Playlists(screen) => screen.view(playability).map(Message::Playlists),
+            Content::Favourites(screen) => screen.view(playability).map(Message::Favourites),
+            Content::Search(screen) => screen.view(playability).map(Message::Search),
+            Content::Album(screen) => screen.view(playability).map(Message::Album),
+            Content::Artist(screen) => screen.view(playability).map(Message::Artist),
+            Content::Playlist(screen) => screen.view(playability).map(Message::Playlist),
             Content::Downloads | Content::Account => center(text("Nothing here yet.")).into(),
         }
     }

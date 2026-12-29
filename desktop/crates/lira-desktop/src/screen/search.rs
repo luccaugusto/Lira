@@ -5,6 +5,7 @@ use std::time::Duration;
 use iced::widget::{Space, column, container, scrollable, text};
 use iced::{Element, Fill, Subscription, Task};
 use lira_core::model::AccountId;
+use lira_core::playability::Playability;
 use lira_core::store::Store;
 use lira_core::store::search::SearchResults;
 
@@ -136,7 +137,7 @@ impl Search {
         )
     }
 
-    pub fn view(&self) -> Element<'_, Message> {
+    pub fn view(&self, playability: &Playability) -> Element<'_, Message> {
         if let Some(error) = &self.error {
             return text(error).style(text::danger).into();
         }
@@ -172,7 +173,7 @@ impl Search {
             content = content.push(text("Songs").size(20)).push(column(
                 results.tracks.iter().enumerate().map(|(index, track)| {
                     let handle = track_row::cover_key(track).and_then(|key| self.covers.get(&key));
-                    track_row(track, true, None)
+                    track_row(track, playability.is_playable(&track.id), None)
                         .cover(handle)
                         .on_press(Message::Play(index))
                         .on_add_to_queue(Message::Playback(Playback::AddToQueue(vec![
