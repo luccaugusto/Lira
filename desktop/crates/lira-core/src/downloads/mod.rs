@@ -12,14 +12,14 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-pub use crate::store::downloads::{
-    CollectionKind, DownloadCollection, DownloadState, DownloadSummary, FailedDownload,
-};
 use crate::clock::Clock;
 use crate::model::{Account, AccountId};
 use crate::platform::NetworkMonitor;
 use crate::server::DownloadSource;
 use crate::session::SignOutHook;
+pub use crate::store::downloads::{
+    CollectionKind, DownloadCollection, DownloadState, DownloadSummary, FailedDownload,
+};
 use crate::store::{Store, StoreError, Topic};
 use engine::{ActiveDownload, DownloadEngine, EngineResult};
 use quality::DownloadQuality;
@@ -335,7 +335,8 @@ impl Inner {
                 let storage = self.storage.clone();
                 tokio::task::spawn_blocking(move || {
                     for file in storage.song_files(account) {
-                        if DownloadStorage::track_id_of(&file).is_some_and(|id| removed.contains(&id))
+                        if DownloadStorage::track_id_of(&file)
+                            .is_some_and(|id| removed.contains(&id))
                         {
                             let _ = std::fs::remove_file(&file);
                         }
@@ -424,7 +425,8 @@ impl Inner {
                 .collect();
             let by_id: HashMap<&str, _> = rows.iter().map(|r| (r.track_id.as_str(), r)).collect();
             for file in storage.song_files(account) {
-                let row = DownloadStorage::track_id_of(&file).and_then(|id| by_id.get(id.as_str()).copied());
+                let row = DownloadStorage::track_id_of(&file)
+                    .and_then(|id| by_id.get(id.as_str()).copied());
                 let name = file.file_name().and_then(|n| n.to_str());
                 // A song still downloading keeps its partial files; a finished one keeps only its own file.
                 let belongs = row.is_some_and(|r| {

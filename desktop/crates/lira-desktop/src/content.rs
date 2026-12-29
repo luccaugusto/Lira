@@ -9,8 +9,7 @@ use crate::library::LibraryList;
 use crate::message::{Edit, Playback};
 use crate::navigation::Page;
 use crate::screen::{
-    album, albums, artist, artists, downloads, favourites, home, playlist, playlists, search,
-    songs,
+    album, albums, artist, artists, downloads, favourites, home, playlist, playlists, search, songs,
 };
 use crate::services::Services;
 use crate::widget::track_row::SongStates;

@@ -93,5 +93,8 @@ fn download_source_uses_the_download_urls_and_full_auth_header() {
         "http://jelly.test:8096/Items/abc/Images/Primary?tag=t1&maxWidth=600&maxHeight=600&quality=90"
     );
     assert_eq!(source.headers(), c.auth_headers());
-    assert_eq!(client(None).song_url("abc", DownloadQuality::Original), None);
+    assert_eq!(
+        client(None).song_url("abc", DownloadQuality::Original),
+        None
+    );
 }

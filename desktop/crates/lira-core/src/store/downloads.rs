@@ -79,7 +79,10 @@ macro_rules! text_enum_sql {
     ($t:ty) => {
         impl FromSql for $t {
             fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-                value.as_str()?.parse().map_err(|_| FromSqlError::InvalidType)
+                value
+                    .as_str()?
+                    .parse()
+                    .map_err(|_| FromSqlError::InvalidType)
             }
         }
 
@@ -404,7 +407,10 @@ impl Store {
     }
 
     /// The file name of every downloaded song, by track id.
-    pub async fn done_files(&self, account: AccountId) -> Result<HashMap<String, String>, StoreError> {
+    pub async fn done_files(
+        &self,
+        account: AccountId,
+    ) -> Result<HashMap<String, String>, StoreError> {
         self.call(move |c| {
             c.prepare(
                 "SELECT track_id, file_name FROM downloads
@@ -416,7 +422,10 @@ impl Store {
         .await
     }
 
-    pub async fn download_summary(&self, account: AccountId) -> Result<DownloadSummary, StoreError> {
+    pub async fn download_summary(
+        &self,
+        account: AccountId,
+    ) -> Result<DownloadSummary, StoreError> {
         self.call(move |c| {
             c.query_row(
                 "SELECT
@@ -528,7 +537,10 @@ impl Store {
     }
 
     /// The song queued first, if it is still in the library.
-    pub async fn next_queued(&self, account: AccountId) -> Result<Option<QueuedDownload>, StoreError> {
+    pub async fn next_queued(
+        &self,
+        account: AccountId,
+    ) -> Result<Option<QueuedDownload>, StoreError> {
         self.call(move |c| {
             c.query_row(
                 "SELECT d.track_id, t.name, d.attempts FROM downloads d
@@ -842,7 +854,10 @@ mod tests {
                 .await
                 .unwrap()
         );
-        store.mark_failed(a, "t2", 3, "The connection was lost.").await.unwrap();
+        store
+            .mark_failed(a, "t2", 3, "The connection was lost.")
+            .await
+            .unwrap();
         assert_eq!(store.retryable_count(a, 3).await.unwrap(), 0);
         assert_eq!(store.retryable_count(a, 8).await.unwrap(), 1);
         assert!(store.next_queued(a).await.unwrap().is_none());
@@ -850,8 +865,18 @@ mod tests {
         let rows = store.all_downloads(a).await.unwrap();
         let done = rows.iter().find(|r| r.track_id == "t1").unwrap();
         assert_eq!(
-            (done.state, done.file_name.as_deref(), done.size_bytes, done.quality),
-            (DownloadState::Done, Some("t1.opus128"), Some(1234), Some(DownloadQuality::Opus128))
+            (
+                done.state,
+                done.file_name.as_deref(),
+                done.size_bytes,
+                done.quality
+            ),
+            (
+                DownloadState::Done,
+                Some("t1.opus128"),
+                Some(1234),
+                Some(DownloadQuality::Opus128)
+            )
         );
         assert_eq!(
             store.done_files(a).await.unwrap(),

@@ -11,7 +11,7 @@ use tokio::sync::watch;
 use super::QUALITY_KEY;
 use super::quality::DownloadQuality;
 use super::storage::{DownloadStorage, LocalCovers};
-use super::transport::{DownloadResponse, DownloadTransport};
+use super::transport::DownloadTransport;
 use crate::model::AccountId;
 use crate::server::DownloadSource;
 use crate::store::downloads::QueuedDownload;
@@ -186,7 +186,9 @@ impl DownloadEngine {
         let fetched = async {
             let url = self.source.song_url(&song.track_id, quality);
             let size = self
-                .fetch(url, &part, |bytes, total| self.set_active(&song, bytes, total))
+                .fetch(url, &part, |bytes, total| {
+                    self.set_active(&song, bytes, total)
+                })
                 .await?;
             move_into_place(&part, &file).await?;
             Ok::<u64, Failure>(size)
@@ -245,7 +247,7 @@ impl DownloadEngine {
             .transport
             .open(&url, &self.source.headers(), offset)
             .await?;
-        let resume = resumes(&response, part, offset).await?;
+        let resume = resumes(response.status, response.range_start, part, offset).await?;
         let total = response.total_bytes;
         let mut written = if resume { offset } else { 0 };
         let mut out = tokio::fs::OpenOptions::new()
@@ -305,15 +307,23 @@ impl DownloadEngine {
 }
 
 async fn file_len(path: &Path) -> u64 {
-    tokio::fs::metadata(path).await.map(|m| m.len()).unwrap_or(0)
+    tokio::fs::metadata(path)
+        .await
+        .map(|m| m.len())
+        .unwrap_or(0)
 }
 
-/// Whether `response` continues `part` from `offset` rather than sending the whole file; fails
-/// when it is unusable.
-async fn resumes(response: &DownloadResponse, part: &Path, offset: u64) -> Result<bool, Failure> {
-    match response.status {
+/// Whether an answer with `status` and `range_start` continues `part` from `offset` rather than
+/// sending the whole file; fails when it is unusable.
+async fn resumes(
+    status: u16,
+    range_start: Option<u64>,
+    part: &Path,
+    offset: u64,
+) -> Result<bool, Failure> {
+    match status {
         206 => {
-            if response.range_start != Some(offset) {
+            if range_start != Some(offset) {
                 let _ = tokio::fs::remove_file(part).await;
                 return Err(Failure::retryable(
                     "The server sent the wrong part of the file.",
@@ -368,6 +378,7 @@ async fn move_into_place(part: &Path, file: &Path) -> Result<(), Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::downloads::transport::DownloadResponse;
     use crate::model::{AccountKind, Session};
     use crate::store::downloads::DownloadState;
     use futures::future::BoxFuture;
@@ -447,7 +458,11 @@ mod tests {
                     body: futures::stream::empty().boxed(),
                 });
             };
-            let total = self.announce_bytes.lock().unwrap().unwrap_or(file.len() as u64);
+            let total = self
+                .announce_bytes
+                .lock()
+                .unwrap()
+                .unwrap_or(file.len() as u64);
             let partial = *self.supports_ranges.lock().unwrap() && from_byte > 0;
             let skip = if partial { from_byte as usize } else { 0 };
             let body = file[skip..].to_vec();
@@ -595,7 +610,10 @@ mod tests {
         assert_eq!(row.state, DownloadState::Done);
         assert_eq!(row.size_bytes, Some(SONG_LEN as i64));
         assert_eq!(row.quality, Some(DownloadQuality::Original));
-        let path = f.storage.account_dir(f.account).join(row.file_name.unwrap());
+        let path = f
+            .storage
+            .account_dir(f.account)
+            .join(row.file_name.unwrap());
         assert_eq!(std::fs::read(path).unwrap(), song());
         assert!(!DownloadStorage::part_file(&f.song_file("a")).exists());
     }

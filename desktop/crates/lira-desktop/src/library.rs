@@ -332,9 +332,11 @@ impl<S: Source> LibraryList<S> {
             return library;
         }
         // What is downloaded changes while songs download.
-        let downloads =
-            download_changes(("library-downloads", self.account, self.key), &services.store)
-                .map(|_| Message::Changed);
+        let downloads = download_changes(
+            ("library-downloads", self.account, self.key),
+            &services.store,
+        )
+        .map(|_| Message::Changed);
         Subscription::batch([library, downloads])
     }
 

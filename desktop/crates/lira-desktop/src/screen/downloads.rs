@@ -117,9 +117,9 @@ impl DownloadsScreen {
                 Task::batch([load, settings])
             }
             Message::RetryFailed => done(async move { downloads.retry_failed(account).await }),
-            Message::Remove(kind, id) => done(async move {
-                downloads.set_downloaded(account, kind, &id, false).await
-            }),
+            Message::Remove(kind, id) => {
+                done(async move { downloads.set_downloaded(account, kind, &id, false).await })
+            }
             Message::SetQuality(quality) => {
                 self.quality = Some(quality);
                 done(async move { downloads.set_quality(quality).await })
@@ -281,8 +281,11 @@ impl DownloadsScreen {
 
     pub fn subscription(&self, services: &Services) -> Subscription<Message> {
         Subscription::batch([
-            download_changes(("downloads-screen", self.account, self.key), &services.store)
-                .map(|_| Message::Changed),
+            download_changes(
+                ("downloads-screen", self.account, self.key),
+                &services.store,
+            )
+            .map(|_| Message::Changed),
             // Collections show their album's or playlist's current name.
             library_changes(
                 ("downloads-screen-library", self.account, self.key),
@@ -382,8 +385,10 @@ fn collections_view(collections: &[DownloadCollection]) -> Element<'_, Message> 
     if collections.is_empty() {
         return section
             .push(
-                text("Nothing yet. Download an album, a playlist or your Favourites from its page.")
-                    .style(muted),
+                text(
+                    "Nothing yet. Download an album, a playlist or your Favourites from its page.",
+                )
+                .style(muted),
             )
             .into();
     }
@@ -394,9 +399,12 @@ fn collections_view(collections: &[DownloadCollection]) -> Element<'_, Message> 
             .on_press_maybe(collection_page(collection).map(Message::Open));
         section = section.push(
             row![
-                column![name, text(kind_label(collection.kind)).size(13).style(muted)]
-                    .spacing(2)
-                    .width(Fill),
+                column![
+                    name,
+                    text(kind_label(collection.kind)).size(13).style(muted)
+                ]
+                .spacing(2)
+                .width(Fill),
                 button(text("Remove"))
                     .style(button::secondary)
                     .on_press(Message::Remove(collection.kind, collection.id.clone())),
@@ -411,7 +419,11 @@ fn collections_view(collections: &[DownloadCollection]) -> Element<'_, Message> 
 /// The songs downloading now, in a steady order.
 fn active_rows(active: HashMap<String, ActiveDownload>) -> Vec<ActiveDownload> {
     let mut rows: Vec<_> = active.into_values().collect();
-    rows.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.track_id.cmp(&b.track_id)));
+    rows.sort_by(|a, b| {
+        a.name
+            .cmp(&b.name)
+            .then_with(|| a.track_id.cmp(&b.track_id))
+    });
     rows
 }
 
@@ -423,11 +435,7 @@ fn fraction(active: &ActiveDownload) -> Option<f32> {
 /// `1.5 MB of 8.4 MB`, or only what has arrived when the size is unknown.
 fn progress_text(active: &ActiveDownload) -> String {
     match active.total_bytes {
-        Some(total) => format!(
-            "{} of {}",
-            format_size(active.bytes),
-            format_size(total)
-        ),
+        Some(total) => format!("{} of {}", format_size(active.bytes), format_size(total)),
         None => format_size(active.bytes),
     }
 }
@@ -578,9 +586,7 @@ impl DownloadToggle {
                 let query = self.query;
                 Task::perform(
                     async move { downloads.status(account, kind, &id).await },
-                    move |result| {
-                        ToggleMessage::Loaded(query, result.map_err(|e| e.to_string()))
-                    },
+                    move |result| ToggleMessage::Loaded(query, result.map_err(|e| e.to_string())),
                 )
             }
             ToggleMessage::Set(on) => {
@@ -622,13 +628,9 @@ impl DownloadToggle {
         } else {
             button::secondary
         };
-        let mut content = row![
-            button(text(look.label))
-                .style(style)
-                .on_press_maybe(
-                    (self.status.is_some() && !self.busy).then_some(ToggleMessage::Set(!look.on))
-                ),
-        ]
+        let mut content = row![button(text(look.label)).style(style).on_press_maybe(
+            (self.status.is_some() && !self.busy).then_some(ToggleMessage::Set(!look.on))
+        ),]
         .spacing(8)
         .align_y(Alignment::Center);
         if let Some((fraction, words)) = look.progress {
@@ -697,9 +699,15 @@ mod tests {
     #[test]
     fn the_button_offers_to_download_until_the_collection_is_downloaded() {
         let look = toggle_look(None);
-        assert_eq!((look.label, look.on, look.progress), ("Download", false, None));
+        assert_eq!(
+            (look.label, look.on, look.progress),
+            ("Download", false, None)
+        );
         let look = toggle_look(status(false, 12, 0));
-        assert_eq!((look.label, look.on, look.progress), ("Download", false, None));
+        assert_eq!(
+            (look.label, look.on, look.progress),
+            ("Download", false, None)
+        );
     }
 
     #[test]
@@ -713,7 +721,10 @@ mod tests {
     #[test]
     fn a_complete_collection_reads_downloaded() {
         let look = toggle_look(status(true, 12, 12));
-        assert_eq!((look.label, look.on, look.progress), ("Downloaded", true, None));
+        assert_eq!(
+            (look.label, look.on, look.progress),
+            ("Downloaded", true, None)
+        );
         let empty = toggle_look(status(true, 0, 0));
         assert_eq!(empty.label, "Downloaded");
     }

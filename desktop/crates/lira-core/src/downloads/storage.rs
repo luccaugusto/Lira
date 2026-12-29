@@ -30,7 +30,12 @@ impl DownloadStorage {
         self.account_dir(account).join(COVERS)
     }
 
-    pub fn song_file(&self, account: AccountId, track_id: &str, quality: DownloadQuality) -> PathBuf {
+    pub fn song_file(
+        &self,
+        account: AccountId,
+        track_id: &str,
+        quality: DownloadQuality,
+    ) -> PathBuf {
         self.account_dir(account)
             .join(format!("{}.{}", safe(track_id), quality.file_extension()))
     }
@@ -42,7 +47,8 @@ impl DownloadStorage {
     }
 
     pub fn cover_file(&self, account: AccountId, item_id: &str, tag: &str) -> PathBuf {
-        self.covers_dir(account).join(Self::cover_name(item_id, tag))
+        self.covers_dir(account)
+            .join(Self::cover_name(item_id, tag))
     }
 
     /// Song files and leftover parts in the account's folder.
@@ -90,7 +96,10 @@ impl DownloadStorage {
         }
         // SAFETY: statvfs returned 0, so it filled `stat`.
         let stat = unsafe { stat.assume_init() };
-        #[allow(clippy::unnecessary_cast, reason = "the field types differ between targets")]
+        #[allow(
+            clippy::unnecessary_cast,
+            reason = "the field types differ between targets"
+        )]
         let free = stat.f_bavail as u64 * stat.f_frsize as u64;
         Ok(free)
     }
