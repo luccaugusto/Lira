@@ -26,6 +26,7 @@ pub enum Content {
     Artist(artist::ArtistPage),
     Playlist(playlist::PlaylistPage),
     Downloads(downloads::DownloadsScreen),
+    Local,
     /// The shell shows its own account screen.
     Account,
 }
@@ -117,6 +118,7 @@ impl Content {
             )),
             Section::Favourites => Content::Favourites(favourites::Favourites::new(account, key)),
             Section::Downloads => Content::Downloads(downloads::DownloadsScreen::new(account, key)),
+            Section::Local => Content::Local,
             Section::Account => Content::Account,
         }
     }
@@ -201,6 +203,7 @@ impl Content {
             Content::Artist(screen) => screen.view(states).map(Message::Artist),
             Content::Playlist(screen) => screen.view(states).map(Message::Playlist),
             Content::Downloads(screen) => screen.view().map(Message::Downloads),
+            Content::Local => center(text("No local folders yet.")).into(),
             Content::Account => center(text("Nothing here yet.")).into(),
         }
     }
@@ -218,7 +221,7 @@ impl Content {
             Content::Artist(screen) => screen.subscription(services).map(Message::Artist),
             Content::Playlist(screen) => screen.subscription(services).map(Message::Playlist),
             Content::Downloads(screen) => screen.subscription(services).map(Message::Downloads),
-            Content::Account => Subscription::none(),
+            Content::Local | Content::Account => Subscription::none(),
         }
     }
 }

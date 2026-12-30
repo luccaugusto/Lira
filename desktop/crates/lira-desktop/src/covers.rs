@@ -25,6 +25,8 @@ pub struct CoverKey {
     pub item_id: String,
     pub tag: String,
     pub size: u32,
+    /// A local file's cover: found in the local covers directory by tag, never fetched.
+    pub local: bool,
 }
 
 impl CoverKey {
@@ -33,6 +35,14 @@ impl CoverKey {
             item_id: item_id.into(),
             tag: tag.into(),
             size,
+            local: false,
+        }
+    }
+
+    pub fn local(item_id: impl Into<String>, tag: impl Into<String>, size: u32) -> Self {
+        Self {
+            local: true,
+            ..Self::new(item_id, tag, size)
         }
     }
 
@@ -72,6 +82,7 @@ pub struct CoverCache {
 
 struct Inner {
     dir: PathBuf,
+    local_dir: PathBuf,
     source: Arc<dyn CoverSource>,
     local: Option<Arc<dyn LocalCovers>>,
     memory: Mutex<LruCache<CoverKey, Handle>>,
@@ -83,8 +94,9 @@ struct Inner {
 type Fetch = Shared<BoxFuture<'static, Option<Vec<u8>>>>;
 
 impl CoverCache {
-    /// A cache that keeps its files in `dir` and fetches missing covers from `source`. Removes
-    /// partial files an earlier run left behind.
+    /// A cache that keeps its files in `dir` and fetches missing covers from `source`. Local
+    /// covers are read from `local-covers` beside `dir`. Removes partial files an earlier run
+    /// left behind.
     pub fn new(
         dir: impl Into<PathBuf>,
         source: Arc<dyn CoverSource>,
@@ -105,6 +117,7 @@ impl CoverCache {
         remove_partial_files(&dir);
         Self {
             inner: Arc::new(Inner {
+                local_dir: dir.with_file_name("local-covers"),
                 dir,
                 source,
                 local,
@@ -125,21 +138,41 @@ impl CoverCache {
         self.inner.dir.join(key.file_name())
     }
 
+    /// Where the local library keeps its cover images, named `<tag>.<ext>`.
+    pub fn local_dir(&self) -> &Path {
+        &self.inner.local_dir
+    }
+
+    /// The local cover image with `tag`, if there is one.
+    pub fn local_file(&self, tag: &str) -> Option<PathBuf> {
+        if tag.is_empty() || !tag.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return None;
+        }
+        ["jpg", "png"]
+            .into_iter()
+            .map(|ext| self.inner.local_dir.join(format!("{tag}.{ext}")))
+            .find(|path| path.is_file())
+    }
+
     /// The cover if it is in memory; never touches the disk or the network.
     pub fn cached(&self, key: &CoverKey) -> Option<Handle> {
         self.memory().get(key).cloned()
     }
 
     /// The cover from memory, a downloaded file, the disk cache or the server, in that order;
-    /// `None` when none of them has it. Dropping the returned future does not stop a fetch
+    /// `None` when none of them has it. A local cover comes from memory or its file only. Dropping the returned future does not stop a fetch
     /// from the server: the cover is still cached on disk for the next load.
     pub async fn load(&self, key: CoverKey) -> Option<Handle> {
         if let Some(handle) = self.cached(&key) {
             return Some(handle);
         }
-        let bytes = match self.read_local(&key).await {
-            Some(bytes) => bytes,
-            None => self.shared_fetch(&key).await?,
+        let bytes = if key.local {
+            tokio::fs::read(self.local_file(&key.tag)?).await.ok()?
+        } else {
+            match self.read_local(&key).await {
+                Some(bytes) => bytes,
+                None => self.shared_fetch(&key).await?,
+            }
         };
         let handle = Handle::from_bytes(bytes);
         self.memory().put(key, handle.clone());
@@ -347,6 +380,44 @@ mod tests {
         assert!(cache.load(key("downloaded")).await.is_some());
         assert_eq!(source.calls.load(Ordering::SeqCst), 0);
         assert!(!cache.path(&key("downloaded")).exists());
+    }
+
+    #[tokio::test]
+    async fn a_local_cover_loads_from_its_file_without_a_fetch() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = Arc::new(FakeSource::default());
+        let cache = CoverCache::new(dir.path().join("covers"), source.clone(), None);
+        std::fs::create_dir_all(cache.local_dir()).unwrap();
+        std::fs::write(cache.local_dir().join("abc123.png"), b"png").unwrap();
+
+        assert!(
+            cache
+                .load(CoverKey::local("album", "abc123", 96))
+                .await
+                .is_some()
+        );
+        assert_eq!(source.calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_local_cover_without_a_file_is_none_and_never_fetched() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = Arc::new(FakeSource::default());
+        let cache = CoverCache::new(dir.path().join("covers"), source.clone(), None);
+
+        assert!(
+            cache
+                .load(CoverKey::local("album", "missing", 96))
+                .await
+                .is_none()
+        );
+        assert!(
+            cache
+                .load(CoverKey::local("album", "../escape", 96))
+                .await
+                .is_none()
+        );
+        assert_eq!(source.calls.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]

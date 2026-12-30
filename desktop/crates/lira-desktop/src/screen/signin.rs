@@ -45,6 +45,8 @@ pub enum Message {
     QuickConnect(QuickConnectState),
     Saved(Result<(), String>),
     Back,
+    /// Handled by the app.
+    UseLocalFiles,
 }
 
 impl SignIn {
@@ -217,6 +219,7 @@ impl SignIn {
                 };
                 Task::none()
             }
+            Message::UseLocalFiles => Task::none(),
         }
     }
 
@@ -248,9 +251,15 @@ impl SignIn {
                     .on_input_maybe(idle.then_some(Message::AddressChanged))
                     .on_submit_maybe(idle.then_some(Message::FindServer))
                     .padding(8),
-                button(text("Continue"))
-                    .on_press_maybe(idle.then_some(Message::FindServer))
-                    .style(button::primary),
+                row![
+                    button(text("Continue"))
+                        .on_press_maybe(idle.then_some(Message::FindServer))
+                        .style(button::primary),
+                    button(text("Use local files only"))
+                        .on_press_maybe(idle.then_some(Message::UseLocalFiles))
+                        .style(button::secondary),
+                ]
+                .spacing(8),
             ]
             .spacing(12)
             .into(),

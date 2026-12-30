@@ -33,6 +33,8 @@ pub enum Message {
     SignOut,
     /// Arrives after the app has left the shell, so the app handles it.
     SignedOut(Result<(), String>),
+    /// Handled by the app.
+    SignIn,
 }
 
 impl AccountScreen {
@@ -97,7 +99,7 @@ impl AccountScreen {
                     Message::SignedOut(result.map_err(|e| e.to_string()))
                 })
             }
-            Message::SignedOut(_) => Task::none(),
+            Message::SignedOut(_) | Message::SignIn => Task::none(),
         }
     }
 
@@ -105,7 +107,21 @@ impl AccountScreen {
         watch("account-sync", services.sync.status()).map(Message::SyncStatus)
     }
 
-    pub fn view<'a>(&'a self, account: &'a Account) -> Element<'a, Message> {
+    /// With no Jellyfin `account`, offers to sign in to one.
+    pub fn view<'a>(&'a self, account: Option<&'a Account>) -> Element<'a, Message> {
+        let Some(account) = account else {
+            return column![
+                text("Account").size(24),
+                text("Lira is playing local files only."),
+                button(text("Sign in to Jellyfin"))
+                    .on_press(Message::SignIn)
+                    .style(button::primary),
+            ]
+            .spacing(16)
+            .padding(24)
+            .max_width(560)
+            .into();
+        };
         let idle = !self.busy;
         let can_move = idle && !self.address.trim().is_empty();
         let mut content = column![

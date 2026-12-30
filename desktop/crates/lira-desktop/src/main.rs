@@ -37,6 +37,7 @@ fn main() -> anyhow::Result<()> {
     let runtime = tokio::runtime::Runtime::new()?;
     let (services, dark) = runtime.block_on(async {
         let services = Services::open(&data_dir, secrets).await?;
+        services.scan_local();
         anyhow::Ok((services, theme::prefers_dark().await))
     })?;
 

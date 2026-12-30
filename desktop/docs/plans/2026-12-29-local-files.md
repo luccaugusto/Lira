@@ -282,27 +282,27 @@ enough, stop and ask instead of editing `store/`.
 
 ## Task 5: Desktop wiring and local-only mode (PR 2)
 
-- [ ] Add `rfd` to `lira-desktop/Cargo.toml` (default features off, `xdg-portal`, `tokio`).
-- [ ] `Services` gains `local: LocalLibrary` (built with `LoftyTagReader` and `<cache>/local-covers`) and
+- [x] Add `rfd` to `lira-desktop/Cargo.toml` (default features off, `xdg-portal`; 0.18 has no `tokio` feature).
+- [x] `Services` gains `local: LocalLibrary` (built with `LoftyTagReader` and `<cache>/local-covers`) and
   `local_account: AccountId`. Spawn `scan()` at startup.
-- [ ] `CompositeLocator`: local account → `Location::File(local.path(id)?)`; otherwise the `SongLocator`.
-- [ ] `CoverCache` also finds `<cache>/local-covers/<tag>.*` by tag. A local tag with no file returns `None` and
+- [x] `CompositeLocator`: local account → `Location::File(local.path(id)?)`; otherwise the `SongLocator`.
+- [x] `CoverCache` also finds `<cache>/local-covers/<tag>.*` by tag. A local tag with no file returns `None` and
   never fetches over HTTP.
-- [ ] `State::Shell` holds `jellyfin: Option<Account>`:
+- [x] `State::Shell` holds `jellyfin: Option<Account>`:
   - Sign-in shows "Use local files only": sets `local_only = 1`, opens the shell without an account.
   - At startup, no restored account plus `local_only = 1` opens the shell directly.
   - Account shows "Sign in to Jellyfin" with no account. Signing in clears `local_only`.
   - Signing out returns to the sign-in screen.
-- [ ] With no Jellyfin account the sidebar shows Local files and Account only. Add `Section::Local` with an empty
+- [x] With no Jellyfin account the sidebar shows Local files and Account only. Add `Section::Local` with an empty
   placeholder screen.
-- [ ] Tests:
+- [x] Tests:
   - `CompositeLocator`: local account → `Location::File`; local id with no path → `None`; signed-in account → the
     `SongLocator` result; another account → `None`.
   - `CoverCache`: a tag with a file in `local-covers` loads with no fetch; a local tag with no file returns `None`
     and never calls the fake source.
 - [ ] Manual check: fresh profile → "Use local files only" → shell opens. Restart → shell opens directly. Sign in
   from Account → Jellyfin sections appear and the queue survives.
-- [ ] Stop and ask if `State::Shell` assumes an account in more places than these.
+- [x] Stop and ask if `State::Shell` assumes an account in more places than these.
 
 ## Task 6: Local files section (PR 2)
 

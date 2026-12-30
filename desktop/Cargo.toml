@@ -43,6 +43,7 @@ rand = "=0.10.5"
 lofty = "=0.26.0"
 blake3 = "=1.8.9"
 walkdir = "=3.1.1"
+rfd = { version = "=0.18.0", default-features = false, features = ["xdg-portal"] }
 
 wiremock = "=0.6.5"
 tempfile = "=3.27.0"

@@ -501,7 +501,11 @@ pub fn test_covers() -> (tempfile::TempDir, CoverCache) {
     }
 
     let dir = tempfile::tempdir().unwrap();
-    let cache = CoverCache::new(dir.path(), std::sync::Arc::new(NoCovers), None);
+    let cache = CoverCache::new(
+        dir.path().join("covers"),
+        std::sync::Arc::new(NoCovers),
+        None,
+    );
     (dir, cache)
 }
 

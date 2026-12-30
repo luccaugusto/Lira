@@ -15,7 +15,13 @@ use crate::{player_bar, playlist_picker, queue_panel};
 /// Everything the app reacts to. Each screen's messages arrive wrapped in its own variant.
 #[derive(Debug, Clone)]
 pub enum Message {
-    Restored(Result<Option<Account>, String>),
+    /// The saved session, and whether to open the shell without an account when there is none.
+    Restored {
+        account: Result<Option<Account>, String>,
+        local_only: bool,
+    },
+    /// Saving or clearing the local-only choice failed.
+    LocalOnlySaved(Result<(), String>),
     AccountChanged(Option<Account>),
     Navigate(Section),
     Back,

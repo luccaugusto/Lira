@@ -82,6 +82,9 @@ use crate::syncing;
 use crate::widget::track_row::SongStates;
 
 const SEARCH_ID: &str = "search";
+/// Set while the user chose to use Lira with local files only, so the shell opens without an
+/// account at start.
+const LOCAL_ONLY_KEY: &str = "local_only";
 /// The longest quitting waits for playback to shut down (saving the position, sending the last
 /// play reports and closing mpv).
 const QUIT_WAIT: Duration = Duration::from_secs(3);
@@ -94,21 +97,28 @@ pub enum Section {
     Songs,
     Playlists,
     Favourites,
+    Local,
     Downloads,
     Account,
 }
 
 impl Section {
-    const ALL: [Section; 8] = [
+    const ALL: [Section; 9] = [
         Section::Home,
         Section::Albums,
         Section::Artists,
         Section::Songs,
         Section::Playlists,
         Section::Favourites,
+        Section::Local,
         Section::Downloads,
         Section::Account,
     ];
+
+    /// Whether the section shows with no Jellyfin account.
+    fn is_local(self) -> bool {
+        matches!(self, Section::Local | Section::Account)
+    }
 
     fn label(self) -> &'static str {
         match self {
@@ -118,6 +128,7 @@ impl Section {
             Section::Songs => "Songs",
             Section::Playlists => "Playlists",
             Section::Favourites => "Favourites",
+            Section::Local => "Local files",
             Section::Downloads => "Downloads",
             Section::Account => "Account",
         }
@@ -149,12 +160,14 @@ enum State {
     /// Restoring the saved session.
     Starting,
     SignedOut(signin::SignIn),
-    SignedIn(Shell),
+    Shell(Shell),
 }
 
-/// The signed-in layout: sidebar, search field and content.
+/// The main layout: sidebar, search field and content.
 struct Shell {
-    account: Account,
+    /// `None` when using local files only.
+    jellyfin: Option<Account>,
+    local_account: AccountId,
     section: Section,
     search: String,
     nav: Navigation<Entry>,
@@ -168,14 +181,21 @@ struct Entry {
 }
 
 impl Shell {
-    fn new(account: Account, services: &Services) -> Self {
+    fn new(jellyfin: Option<Account>, services: &Services) -> Self {
+        let section = if jellyfin.is_some() {
+            Section::Home
+        } else {
+            Section::Local
+        };
+        let account = jellyfin.as_ref().map_or(services.local_account, |a| a.id);
         let root = Entry {
             id: 0,
-            content: Content::section(Section::Home, account.id, 0),
+            content: Content::section(section, account, 0),
         };
         Self {
-            account,
-            section: Section::Home,
+            jellyfin,
+            local_account: services.local_account,
+            section,
             search: String::new(),
             nav: Navigation::new(root),
             next_id: 1,
@@ -183,12 +203,24 @@ impl Shell {
         }
     }
 
+    /// The account new entries show: the Jellyfin one, else the local one.
+    fn account_id(&self) -> AccountId {
+        self.jellyfin.as_ref().map_or(self.local_account, |a| a.id)
+    }
+
+    fn sections(&self) -> impl Iterator<Item = Section> + use<> {
+        let jellyfin = self.jellyfin.is_some();
+        Section::ALL
+            .into_iter()
+            .filter(move |section| jellyfin || section.is_local())
+    }
+
     fn entry(&mut self, make: impl FnOnce(AccountId, u64) -> Content) -> Entry {
         let id = self.next_id;
         self.next_id += 1;
         Entry {
             id,
-            content: make(self.account.id, id),
+            content: make(self.account_id(), id),
         }
     }
 
@@ -229,9 +261,20 @@ impl Shell {
 
 impl App {
     pub fn new(services: Services, dark: bool) -> (Self, Task<Message>) {
-        let session = services.session.clone();
-        let restore = Task::perform(async move { session.restore().await }, |result| {
-            Message::Restored(result.map_err(|e| e.to_string()))
+        let (session, store) = (services.session.clone(), services.store.clone());
+        let restore = Task::future(async move {
+            let account = session.restore().await.map_err(|e| e.to_string());
+            let local_only = match store.get_setting(LOCAL_ONLY_KEY).await {
+                Ok(value) => value.is_some(),
+                Err(error) => {
+                    tracing::warn!("couldn't read the {LOCAL_ONLY_KEY} setting: {error}");
+                    false
+                }
+            };
+            Message::Restored {
+                account,
+                local_only,
+            }
         });
         let app = Self {
             theme: crate::theme::theme(dark),
@@ -241,7 +284,7 @@ impl App {
             sync_error: None,
             playback: PlaybackState::default(),
             states: SongStates::default(),
-            player: PlayerBar::default(),
+            player: PlayerBar::new(services.local_account),
             queue_panel: QueuePanel::default(),
             queue_open: false,
             quitting: false,
@@ -258,12 +301,43 @@ impl App {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Restored(result) => {
-                let account = result.unwrap_or_else(|error| {
+            Message::Restored {
+                account,
+                local_only,
+            } => {
+                let account = account.unwrap_or_else(|error| {
                     tracing::error!("couldn't restore the session: {error}");
                     None
                 });
+                if account.is_none() && local_only {
+                    self.open_local_only();
+                    return Task::none();
+                }
                 self.show(account)
+            }
+            Message::LocalOnlySaved(result) => {
+                if let Err(error) = result {
+                    tracing::warn!("couldn't save the local-only choice: {error}");
+                }
+                Task::none()
+            }
+            Message::SignIn(signin::Message::UseLocalFiles) => {
+                if !matches!(self.state, State::SignedOut(_)) {
+                    return Task::none();
+                }
+                self.open_local_only();
+                let store = self.services.store.clone();
+                Task::future(async move {
+                    let saved = store.set_setting(LOCAL_ONLY_KEY, "1").await;
+                    Message::LocalOnlySaved(saved.map_err(|e| e.to_string()))
+                })
+            }
+            Message::Account(account::Message::SignIn) => {
+                if matches!(&self.state, State::Shell(shell) if shell.jellyfin.is_none()) {
+                    self.state = State::SignedOut(signin::SignIn::new());
+                    self.picker = None;
+                }
+                Task::none()
             }
             Message::AccountChanged(account) => {
                 if matches!(self.state, State::Starting) {
@@ -273,13 +347,13 @@ impl App {
                 }
             }
             Message::Navigate(section) => {
-                if let State::SignedIn(shell) = &mut self.state {
+                if let State::Shell(shell) = &mut self.state {
                     shell.select(section);
                 }
                 Task::none()
             }
             Message::Back => {
-                let State::SignedIn(shell) = &mut self.state else {
+                let State::Shell(shell) = &mut self.state else {
                     return Task::none();
                 };
                 shell.nav.back();
@@ -289,7 +363,7 @@ impl App {
                 shell.nav.current().content.restore_scroll()
             }
             Message::SearchInput(input) => {
-                let State::SignedIn(shell) = &mut self.state else {
+                let State::Shell(shell) = &mut self.state else {
                     return Task::none();
                 };
                 let before = shell.nav.current().id;
@@ -306,7 +380,7 @@ impl App {
                 Task::batch([restore, routed])
             }
             Message::FocusSearch => match self.state {
-                State::SignedIn(_) => operation::focus(Id::new(SEARCH_ID)),
+                State::Shell(_) => operation::focus(Id::new(SEARCH_ID)),
                 _ => Task::none(),
             },
             Message::SyncNow => request_sync(&self.services),
@@ -320,7 +394,7 @@ impl App {
                 Task::none()
             }
             Message::Content(id, message) => {
-                let State::SignedIn(shell) = &mut self.state else {
+                let State::Shell(shell) = &mut self.state else {
                     return Task::none();
                 };
                 if let Some(page) = message.opened() {
@@ -376,7 +450,7 @@ impl App {
                 Task::none()
             }
             Message::Player(player_bar::Message::OpenAlbum(id)) => {
-                if let State::SignedIn(shell) = &mut self.state {
+                if let State::Shell(shell) = &mut self.state {
                     shell.open(Page::Album(id));
                 }
                 Task::none()
@@ -449,7 +523,7 @@ impl App {
                 _ => Task::none(),
             },
             Message::Account(message) => match &mut self.state {
-                State::SignedIn(shell) => shell
+                State::Shell(shell) => shell
                     .account_screen
                     .update(message, &self.services)
                     .map(Message::Account),
@@ -460,13 +534,17 @@ impl App {
 
     /// Makes a change to the library on the server; nothing while offline or signed out.
     fn edit(&mut self, edit: Edit) -> Task<Message> {
-        let State::SignedIn(shell) = &self.state else {
+        let State::Shell(Shell {
+            jellyfin: Some(account),
+            ..
+        }) = &self.state
+        else {
             return Task::none();
         };
         if self.states.is_offline() {
             return Task::none();
         }
-        let account = shell.account.id;
+        let account = account.id;
         match edit {
             Edit::Favorite { kind, id, on } => {
                 let favorites = self.services.favorites.clone();
@@ -537,7 +615,7 @@ impl App {
 
     /// Sends `message` to the entry `id` if the shell still has it.
     fn route(&mut self, id: u64, message: content::Message) -> Task<Message> {
-        let State::SignedIn(shell) = &mut self.state else {
+        let State::Shell(shell) = &mut self.state else {
             return Task::none();
         };
         match shell.nav.get_mut(|entry| entry.id == id) {
@@ -549,22 +627,37 @@ impl App {
         }
     }
 
+    /// Opens the shell with no Jellyfin account.
+    fn open_local_only(&mut self) {
+        self.state = State::Shell(Shell::new(None, &self.services));
+        self.picker = None;
+        self.track_favorites.clear();
+    }
+
     /// Switches between the sign-in screen and the shell, keeping the shell when only the
-    /// account's details changed. A new shell starts syncing its account.
+    /// account's details changed. A new shell starts syncing its account; signing in ends
+    /// local-only use, and signing out leaves the shell even then.
     fn show(&mut self, account: Option<Account>) -> Task<Message> {
         match (account, &mut self.state) {
-            (Some(account), State::SignedIn(shell)) if shell.account.id == account.id => {
-                shell.account = account;
+            (Some(account), State::Shell(shell))
+                if shell.jellyfin.as_ref().is_some_and(|a| a.id == account.id) =>
+            {
+                shell.jellyfin = Some(account);
                 Task::none()
             }
             (Some(account), _) => {
-                self.state = State::SignedIn(Shell::new(account.clone(), &self.services));
+                self.state = State::Shell(Shell::new(Some(account.clone()), &self.services));
                 self.picker = None;
                 self.track_favorites.clear();
                 let services = self.services.clone();
-                Task::future(async move { services.start_sync(&account) }).discard()
+                Task::future(async move {
+                    services.start_sync(&account);
+                    let cleared = services.store.delete_setting(LOCAL_ONLY_KEY).await;
+                    Message::LocalOnlySaved(cleared.map_err(|e| e.to_string()))
+                })
             }
             (None, State::SignedOut(_)) => Task::none(),
+            (None, State::Shell(shell)) if shell.jellyfin.is_none() => Task::none(),
             (None, _) => {
                 self.state = State::SignedOut(signin::SignIn::new());
                 self.picker = None;
@@ -581,7 +674,7 @@ impl App {
         let content: Element<'_, Message> = match &self.state {
             State::Starting => center(text("Lira").size(28)).into(),
             State::SignedOut(screen) => screen.view().map(Message::SignIn),
-            State::SignedIn(shell) => {
+            State::Shell(shell) => {
                 let mut middle = row![shell_view(shell, &self.sync, &self.states)];
                 if self.queue_open {
                     middle = middle.push(rule::vertical(1)).push(
@@ -609,7 +702,7 @@ impl App {
             }
         };
         let content = match (&self.picker, &self.state) {
-            (Some(picker), State::SignedIn(_)) => stack![
+            (Some(picker), State::Shell(_)) => stack![
                 content,
                 opaque(center(picker.view(editable).map(Message::Picker)).style(backdrop)),
             ]
@@ -620,7 +713,7 @@ impl App {
         if let Some(notice) = &self.notice {
             banners = banners.push(banner(notice, "Dismiss", Message::DismissNotice));
         }
-        if let (Some(error), State::SignedIn(_)) = (&self.sync_error, &self.state) {
+        if let (Some(error), State::Shell(_)) = (&self.sync_error, &self.state) {
             banners = banners.push(banner(error, "Dismiss", Message::DismissSyncError));
         }
         column![banners, content].into()
@@ -676,7 +769,7 @@ impl App {
             _ => watch("account", self.services.session.account()).map(Message::AccountChanged),
         };
         let shell = match &self.state {
-            State::SignedIn(shell) => Subscription::batch([
+            State::Shell(shell) => Subscription::batch([
                 watch("sync", self.services.sync.status()).map(Message::SyncStatus),
                 shell
                     .account_screen
@@ -742,7 +835,7 @@ fn shell_view<'a>(
     sync: &SyncStatus,
     states: &'a SongStates,
 ) -> Element<'a, Message> {
-    let entries = Section::ALL.iter().map(|&section| {
+    let entries = shell.sections().map(|section| {
         let style = if section == shell.section {
             button::primary
         } else {
@@ -766,7 +859,7 @@ fn shell_view<'a>(
     let content: Element<'a, Message> = match &entry.content {
         Content::Account => shell
             .account_screen
-            .view(&shell.account)
+            .view(shell.jellyfin.as_ref())
             .map(Message::Account),
         content => {
             let id = entry.id;
