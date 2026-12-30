@@ -186,7 +186,7 @@ impl Search {
                         .on_add_to_queue(Message::Playback(Playback::AddToQueue(vec![
                             SourcedTrack::new(self.account, track.clone()),
                         ])))
-                        .edits(!states.is_offline(), Message::Edit)
+                        .edits(states.can_edit(self.account), Message::Edit)
                         .into()
                 }),
             ));

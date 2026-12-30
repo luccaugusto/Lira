@@ -253,11 +253,17 @@ mod tests {
         );
         let stored = f
             .store
-            .playlists(f.account, false, 0, 10)
+            .playlists_of_both(
+                Some(f.account),
+                f.store.local_account().await.unwrap(),
+                false,
+                0,
+                10,
+            )
             .await
             .unwrap()
             .into_iter()
-            .map(|summary| summary.playlist)
+            .map(|(_, summary)| summary.playlist)
             .collect::<Vec<_>>();
         assert_eq!(
             stored,
@@ -450,9 +456,13 @@ mod tests {
                 ]
             );
             assert!(*changes.borrow() > before);
-            let listed = f.store.playlists(f.local, false, 0, 10).await.unwrap();
-            assert_eq!(listed[0].playlist.name, "Mix");
-            assert_eq!(listed[0].track_count, 3);
+            let listed = f
+                .store
+                .playlists_of_both(None, f.local, false, 0, 10)
+                .await
+                .unwrap();
+            assert_eq!(listed[0].1.playlist.name, "Mix");
+            assert_eq!(listed[0].1.track_count, 3);
         }
 
         #[tokio::test]
@@ -517,11 +527,15 @@ mod tests {
             let id = f.playlists.create("Old", &[f.l("l1")]).await.unwrap();
 
             f.playlists.rename(&id, "New").await.unwrap();
-            let listed = f.store.playlists(f.local, false, 0, 10).await.unwrap();
+            let listed = f
+                .store
+                .playlists_of_both(None, f.local, false, 0, 10)
+                .await
+                .unwrap();
             assert_eq!(
                 (
-                    listed[0].playlist.name.as_str(),
-                    listed[0].playlist.sort_name.as_str()
+                    listed[0].1.playlist.name.as_str(),
+                    listed[0].1.playlist.sort_name.as_str()
                 ),
                 ("New", "New")
             );
@@ -529,7 +543,7 @@ mod tests {
             f.playlists.delete(&id).await.unwrap();
             assert!(
                 f.store
-                    .playlists(f.local, false, 0, 10)
+                    .playlists_of_both(None, f.local, false, 0, 10)
                     .await
                     .unwrap()
                     .is_empty()
@@ -571,8 +585,12 @@ mod tests {
                     f.sourced(f.l("l1"))
                 ]
             );
-            let listed = f.store.playlists(f.local, false, 0, 10).await.unwrap();
-            assert_eq!(listed[0].playlist.name, "Road trip (local)");
+            let listed = f
+                .store
+                .playlists_of_both(None, f.local, false, 0, 10)
+                .await
+                .unwrap();
+            assert_eq!(listed[0].1.playlist.name, "Road trip (local)");
             assert_eq!(
                 playlist_items(&f.store, f.jellyfin, "p1").await,
                 items(&[(0, "j2"), (1, "j1")])
@@ -591,7 +609,7 @@ mod tests {
             );
             assert!(
                 f.store
-                    .playlists(f.local, false, 0, 10)
+                    .playlists_of_both(None, f.local, false, 0, 10)
                     .await
                     .unwrap()
                     .is_empty()

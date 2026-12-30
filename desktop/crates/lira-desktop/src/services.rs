@@ -17,7 +17,7 @@ use lira_core::local::{LocalLibrary, LoftyTagReader};
 use lira_core::model::{Account, AccountId, PlayReport, Track};
 use lira_core::playability::{self, Playability};
 use lira_core::playback::{CoordinatorDeps, PlaybackCoordinator, PlaybackHandle, PlaybackState};
-use lira_core::playlists::PlaylistEditor;
+use lira_core::playlists::{LocalPlaylists, PlaylistEditor};
 use lira_core::report::PlayReporter;
 use lira_core::server::{
     FavoriteServer, Location, Locator, PlayHistoryServer, PlayReportServer, PlaylistServer,
@@ -63,6 +63,7 @@ pub struct Services {
     pub playback_error: Option<String>,
     pub favorites: Favorites,
     pub playlists: PlaylistEditor,
+    pub local_playlists: LocalPlaylists,
     pub local: LocalLibrary,
     pub local_account: AccountId,
 }
@@ -203,6 +204,7 @@ impl Services {
                     (None, Some(error.to_string()))
                 }
             };
+        let local_playlists = LocalPlaylists::new(store.clone());
         Ok(Self {
             store,
             session,
@@ -216,6 +218,7 @@ impl Services {
             playback_error,
             favorites,
             playlists,
+            local_playlists,
             local,
             local_account,
         })

@@ -15,7 +15,7 @@ use iced::widget::image::Handle;
 use iced::widget::scrollable::AbsoluteOffset;
 use iced::widget::{Id, button, center, column, container, operation, row, text};
 use iced::{Element, Fill, Subscription, Task, Theme};
-use lira_core::model::AccountId;
+use lira_core::model::{AccountId, TrackRef};
 use lira_core::store::{Store, StoreError, Topic};
 
 use crate::app::throttled_watch;
@@ -92,13 +92,13 @@ pub trait Source: Clone + Send + Sync + 'static {
     ) -> Option<BoxFuture<'static, Result<Playback, StoreError>>> {
         None
     }
-    /// The ids of every song the list shows, for adding them all to a playlist; `None` for lists
-    /// that don't offer it.
-    fn track_ids(
+    /// Every song the list shows, for adding them all to a playlist; `None` for lists that don't
+    /// offer it.
+    fn track_refs(
         &self,
         _store: Store,
         _account: AccountId,
-    ) -> Option<BoxFuture<'static, Result<Vec<String>, StoreError>>> {
+    ) -> Option<BoxFuture<'static, Result<Vec<TrackRef>, StoreError>>> {
         None
     }
 }
@@ -131,8 +131,10 @@ pub enum Message<T> {
     DownloadedOnly(bool),
     /// Collects the list's songs to add them to a playlist.
     AddAllToPlaylist,
-    /// A change to the library on the server; the app handles it.
+    /// A change to the library; the app handles it.
     Edit(Edit),
+    /// A row asked to remove its item, by its number in the list; the screen handles it.
+    Remove(usize),
 }
 
 pub struct LibraryList<S: Source> {
@@ -237,11 +239,11 @@ impl<S: Source> LibraryList<S> {
                 None => Task::none(),
             },
             Message::AddAllToPlaylist => {
-                let Some(ids) = self.source.track_ids(store.clone(), self.account) else {
+                let Some(refs) = self.source.track_refs(store.clone(), self.account) else {
                     return Task::none();
                 };
-                Task::perform(ids, |result| match result {
-                    Ok(ids) => Message::Edit(Edit::AddToPlaylist(ids)),
+                Task::perform(refs, |result| match result {
+                    Ok(refs) => Message::Edit(Edit::AddToPlaylist(refs)),
                     Err(error) => Message::Failed(error.to_string()),
                 })
             }
@@ -263,7 +265,9 @@ impl<S: Source> LibraryList<S> {
                     operation::scroll_to(self.scroll_id(), top),
                 ])
             }
-            Message::Open(_) | Message::Playback(_) | Message::Edit(_) => Task::none(),
+            Message::Open(_) | Message::Playback(_) | Message::Edit(_) | Message::Remove(_) => {
+                Task::none()
+            }
         }
     }
 
@@ -289,6 +293,11 @@ impl<S: Source> LibraryList<S> {
     /// The number of items, once counted.
     pub fn total(&self) -> Option<usize> {
         self.total
+    }
+
+    /// The item numbered `index`, if its page is loaded.
+    pub fn item(&self, index: usize) -> Option<&S::Item> {
+        self.pages.get(index)
     }
 
     /// The source, e.g. to carry its filter over to another list.
@@ -396,6 +405,17 @@ pub fn media_row<'a>(
     subtitle: Option<String>,
     page: Page,
 ) -> Element<'a, Page> {
+    badged_media_row(handle, title, subtitle, page, false)
+}
+
+/// A [`media_row`] with the "Local" badge when `local`, for lists that mix accounts.
+pub fn badged_media_row<'a>(
+    handle: Option<&'a Handle>,
+    title: &'a str,
+    subtitle: Option<String>,
+    page: Page,
+    local: bool,
+) -> Element<'a, Page> {
     let tip = track_row::full_text_on_hover(
         container(text(title).wrapping(text::Wrapping::None))
             .width(Fill)
@@ -412,20 +432,22 @@ pub fn media_row<'a>(
                 .style(muted),
         );
     }
-    button(
-        iced::widget::row![
-            cover(handle, 40.0, 1.0),
-            container(names).width(Fill).clip(true)
-        ]
-        .spacing(12)
-        .align_y(iced::Alignment::Center),
-    )
-    .width(Fill)
-    .height(track_row::HEIGHT)
-    .padding([0, 12])
-    .style(button::text)
-    .on_press(page)
-    .into()
+    let mut content = iced::widget::row![
+        cover(handle, 40.0, 1.0),
+        container(names).width(Fill).clip(true)
+    ]
+    .spacing(12)
+    .align_y(iced::Alignment::Center);
+    if local {
+        content = content.push(track_row::local_badge(1.0));
+    }
+    button(content)
+        .width(Fill)
+        .height(track_row::HEIGHT)
+        .padding([0, 12])
+        .style(button::text)
+        .on_press(page)
+        .into()
 }
 
 /// A cell: a big cover with a title and one line below it, `CELL_COVER` wide.
@@ -545,7 +567,10 @@ mod tests {
     #[test]
     fn lists_without_the_filter_have_no_toggle() {
         let list = LibraryList::new(
-            crate::screen::playlist::PlaylistTracks { id: "p1".into() },
+            crate::screen::playlist::PlaylistTracks {
+                id: "p1".into(),
+                local: None,
+            },
             1,
             1,
         );

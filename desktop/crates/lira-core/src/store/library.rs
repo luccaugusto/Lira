@@ -388,47 +388,6 @@ impl Store {
         .await
     }
 
-    /// Playlists count; `downloaded_only` keeps those with at least one downloaded track.
-    pub async fn count_playlists(
-        &self,
-        account: AccountId,
-        downloaded_only: bool,
-    ) -> Result<i64, StoreError> {
-        self.call(move |c| {
-            count(
-                c,
-                &format!(
-                    "SELECT COUNT(*) FROM playlists p WHERE {}",
-                    playlist_where(Scope::One)
-                ),
-                named_params! {":account": account, ":dl": downloaded_only},
-            )
-        })
-        .await
-    }
-
-    pub async fn playlists(
-        &self,
-        account: AccountId,
-        downloaded_only: bool,
-        offset: i64,
-        limit: i64,
-    ) -> Result<Vec<PlaylistSummary>, StoreError> {
-        self.call(move |c| {
-            c.prepare(&format!(
-                "{PLAYLIST_SELECT} WHERE {}
-                 GROUP BY p.id ORDER BY p.sort_name, p.id LIMIT :limit OFFSET :offset",
-                playlist_where(Scope::One)
-            ))?
-            .query_map(
-                named_params! {":account": account, ":dl": downloaded_only, ":limit": limit, ":offset": offset},
-                playlist_summary_from,
-            )?
-            .collect()
-        })
-        .await
-    }
-
     pub async fn count_playlist_tracks(
         &self,
         account: AccountId,
@@ -897,14 +856,31 @@ mod tests {
         assert_eq!(store.count_artists(a, dl).await.unwrap(), 1);
         assert_eq!(store.albums(a, dl, 0, 10).await.unwrap()[0].id, "al1");
         assert_eq!(store.tracks(a, dl, 0, 10).await.unwrap()[0].id, "t1");
+        let l = store.local_account().await.unwrap();
         assert_eq!(
-            store.playlists(a, true, 0, 10).await.unwrap()[0]
+            store
+                .playlists_of_both(Some(a), l, true, 0, 10)
+                .await
+                .unwrap()[0]
+                .1
                 .playlist
                 .id,
             "p1"
         );
-        assert_eq!(store.count_playlists(a, true).await.unwrap(), 1);
-        assert_eq!(store.count_playlists(a, false).await.unwrap(), 2);
+        assert_eq!(
+            store
+                .count_playlists_of_both(Some(a), l, true)
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            store
+                .count_playlists_of_both(Some(a), l, false)
+                .await
+                .unwrap(),
+            2
+        );
     }
 
     #[tokio::test]
@@ -980,7 +956,14 @@ mod tests {
         assert_eq!(store.count_artists(a, all()).await.unwrap(), 0);
         assert_eq!(store.count_albums(a, all()).await.unwrap(), 0);
         assert_eq!(store.count_tracks(a, all()).await.unwrap(), 0);
-        assert_eq!(store.count_playlists(a, false).await.unwrap(), 0);
+        let l = store.local_account().await.unwrap();
+        assert_eq!(
+            store
+                .count_playlists_of_both(Some(a), l, false)
+                .await
+                .unwrap(),
+            0
+        );
         assert!(store.album_detail(a, "al").await.unwrap().is_none());
         assert!(store.artist_detail(a, "ar").await.unwrap().is_none());
         assert!(store.playlist_detail(a, "p").await.unwrap().is_none());

@@ -49,9 +49,10 @@
 //!
 //! **Edits.** Favourite and playlist changes travel like playback requests: screens, the player
 //! bar and the queue panel ask with an [`Edit`], which the app intercepts and makes through the
-//! services. A heart changes only once the server and then the database have, so a failure
-//! leaves it as it was and shows in the notice. "Add to playlist" opens the playlist picker
-//! over the shell. Views offer no edits while offline.
+//! services. A Jellyfin song's heart changes only once the server and then the database have, so
+//! a failure leaves it as it was and shows in the notice; a local song's changes on the device
+//! alone. "Add to playlist" opens the playlist picker over the shell. Views offer no edits of
+//! Jellyfin songs while offline.
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -64,7 +65,7 @@ use iced::widget::{
 };
 use iced::{Color, Element, Fill, Subscription, Task, Theme, keyboard, window};
 use lira_core::favorites::FavoriteKind;
-use lira_core::model::{Account, AccountId};
+use lira_core::model::{Account, AccountId, TrackRef};
 use lira_core::playback::PlaybackState;
 use lira_core::sync::SyncStatus;
 use tokio::sync::watch as tokio_watch;
@@ -117,7 +118,10 @@ impl Section {
 
     /// Whether the section shows with no Jellyfin account.
     fn is_local(self) -> bool {
-        matches!(self, Section::Local | Section::Account)
+        matches!(
+            self,
+            Section::Playlists | Section::Favourites | Section::Local | Section::Account
+        )
     }
 
     fn label(self) -> &'static str {
@@ -153,7 +157,7 @@ pub struct App {
     picker: Option<PlaylistPicker>,
     /// Favourite marks of songs changed since sign-in: the queue keeps the songs as they were
     /// when queued, and the player bar shows these instead.
-    track_favorites: HashMap<String, bool>,
+    track_favorites: HashMap<TrackRef, bool>,
 }
 
 enum State {
@@ -193,7 +197,7 @@ impl Shell {
         let root = Entry {
             id: 0,
             account,
-            content: Content::section(section, account, 0),
+            content: Content::section(section, account, services.local_account, 0),
         };
         Self {
             jellyfin,
@@ -236,8 +240,10 @@ impl Shell {
     fn select(&mut self, section: Section) {
         self.section = section;
         self.search.clear();
-        let account = self.section_account(section);
-        let root = self.entry(account, |_, key| Content::section(section, account, key));
+        let (account, local) = (self.section_account(section), self.local_account);
+        let root = self.entry(account, |_, key| {
+            Content::section(section, account, local, key)
+        });
         self.nav.reset(root);
     }
 
@@ -413,8 +419,8 @@ impl App {
                 };
                 if let Some(page) = message.opened() {
                     if let Some(entry) = shell.nav.get_mut(|entry| entry.id == id) {
-                        let account = entry.account;
-                        shell.open(page.clone(), account);
+                        let (page, account) = page.clone().resolve(entry.account);
+                        shell.open(page, account);
                     }
                     return Task::none();
                 }
@@ -425,6 +431,10 @@ impl App {
                 if let Some(edit) = message.edit() {
                     let edit = edit.clone();
                     return self.edit(edit);
+                }
+                if message.closes() {
+                    shell.nav.back_past(|entry| entry.id == id);
+                    return shell.nav.current().content.restore_scroll();
                 }
                 self.route(id, message)
             }
@@ -486,11 +496,8 @@ impl App {
                 Task::none()
             }
             Message::Queue(queue_panel::Message::SaveAsPlaylist) => {
-                if !self.queue_savable() {
-                    return Task::none();
-                }
-                let ids = queue_panel::shown_track_ids(&self.playback.queue);
-                self.edit(Edit::AddToPlaylist(ids))
+                let tracks = queue_panel::shown_track_refs(&self.playback.queue);
+                self.edit(Edit::AddToPlaylist(tracks))
             }
             Message::Queue(message) => {
                 let from_key = matches!(
@@ -508,6 +515,7 @@ impl App {
                 Task::none()
             }
             Message::FavoriteSet {
+                account,
                 kind,
                 id,
                 on,
@@ -515,7 +523,7 @@ impl App {
             } => {
                 match result {
                     Ok(()) if kind == FavoriteKind::Track => {
-                        self.track_favorites.insert(id, on);
+                        self.track_favorites.insert(TrackRef { account, id }, on);
                     }
                     Ok(()) => {}
                     Err(error) => {
@@ -554,21 +562,25 @@ impl App {
         }
     }
 
-    /// Makes a change to the library on the server; nothing while offline or signed out.
+    /// Makes a change to the library: a local song's on the device, a Jellyfin song's on the
+    /// server, which needs it signed in and online.
     fn edit(&mut self, edit: Edit) -> Task<Message> {
-        let State::Shell(Shell {
-            jellyfin: Some(account),
-            ..
-        }) = &self.state
-        else {
+        let State::Shell(shell) = &self.state else {
             return Task::none();
         };
-        if self.states.is_offline() {
-            return Task::none();
-        }
-        let account = account.id;
+        let signed_in = shell.jellyfin.as_ref().map(|account| account.id);
+        let local = self.services.local_account;
         match edit {
-            Edit::Favorite { kind, id, on } => {
+            Edit::Favorite {
+                account,
+                kind,
+                id,
+                on,
+            } => {
+                let known = account == local || Some(account) == signed_in;
+                if !known || !self.states.can_edit(account) {
+                    return Task::none();
+                }
                 let favorites = self.services.favorites.clone();
                 Task::future(async move {
                     let result = favorites
@@ -576,6 +588,7 @@ impl App {
                         .await
                         .map_err(|error| error.to_string());
                     Message::FavoriteSet {
+                        account,
                         kind,
                         id,
                         on,
@@ -583,11 +596,12 @@ impl App {
                     }
                 })
             }
-            Edit::AddToPlaylist(ids) => {
-                if ids.is_empty() || self.picker.is_some() {
+            Edit::AddToPlaylist(tracks) => {
+                if tracks.is_empty() || self.picker.is_some() {
                     return Task::none();
                 }
-                let (picker, load) = PlaylistPicker::open(account, ids, &self.services.store);
+                let (picker, load) =
+                    PlaylistPicker::open(signed_in, local, tracks, &self.services.store);
                 self.picker = Some(picker);
                 Task::batch([
                     load.map(Message::Picker),
@@ -619,28 +633,29 @@ impl App {
         picker.update(message, &self.services).map(Message::Picker)
     }
 
-    /// Whether the queue can be saved as a Jellyfin playlist: online, signed in, and with no
-    /// local song.
-    fn queue_savable(&self) -> bool {
-        matches!(&self.state, State::Shell(shell) if shell.jellyfin.is_some())
-            && !self.states.is_offline()
-            && !queue_panel::shows_local(&self.playback.queue, self.services.local_account)
-    }
-
-    /// Whether the song playing now can be favourited: it is a Jellyfin song and we're online.
+    /// Whether the song playing now can be favourited: a local song always, a song of the
+    /// signed-in Jellyfin account while online.
     fn current_editable(&self) -> bool {
-        !self.states.is_offline()
-            && self
-                .playback
-                .current()
-                .is_some_and(|entry| !self.states.is_local(entry.item.account))
+        let signed_in = match &self.state {
+            State::Shell(shell) => shell.jellyfin.as_ref().map(|account| account.id),
+            _ => None,
+        };
+        self.playback.current().is_some_and(|entry| {
+            let account = entry.item.account;
+            self.states.can_edit(account)
+                && (self.states.is_local(account) || Some(account) == signed_in)
+        })
     }
 
     /// Whether the song playing now is a favourite, counting changes made since it was queued.
     fn current_favorite(&self) -> bool {
         self.playback.current().is_some_and(|entry| {
+            let key = TrackRef {
+                account: entry.item.account,
+                id: entry.item.track.id.clone(),
+            };
             self.track_favorites
-                .get(&entry.item.track.id)
+                .get(&key)
                 .copied()
                 .unwrap_or(entry.item.track.is_favorite)
         })
@@ -709,18 +724,16 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        let editable = !self.states.is_offline();
+        let online = !self.states.is_offline();
         let content: Element<'_, Message> = match &self.state {
             State::Starting => center(text("Lira").size(28)).into(),
             State::SignedOut(screen) => screen.view().map(Message::SignIn),
             State::Shell(shell) => {
                 let mut middle = row![shell_view(shell, &self.sync, &self.states)];
                 if self.queue_open {
-                    middle = middle.push(rule::vertical(1)).push(
-                        self.queue_panel
-                            .view(&self.playback, self.queue_savable())
-                            .map(Message::Queue),
-                    );
+                    middle = middle
+                        .push(rule::vertical(1))
+                        .push(self.queue_panel.view(&self.playback).map(Message::Queue));
                 }
                 let mut layout = column![container(middle).height(Fill)];
                 if self.states.is_offline() {
@@ -743,7 +756,7 @@ impl App {
         let content = match (&self.picker, &self.state) {
             (Some(picker), State::Shell(_)) => stack![
                 content,
-                opaque(center(picker.view(editable).map(Message::Picker)).style(backdrop)),
+                opaque(center(picker.view(online).map(Message::Picker)).style(backdrop)),
             ]
             .into(),
             _ => content,

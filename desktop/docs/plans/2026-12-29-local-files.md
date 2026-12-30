@@ -326,23 +326,23 @@ enough, stop and ask instead of editing `store/`.
 
 ## Task 7: Mixed playlists and favourites UI (PR 3)
 
-- [ ] `Services` gains `local_playlists: LocalPlaylists`.
-- [ ] With no Jellyfin account the sidebar also shows Playlists and Favourites.
-- [ ] Local song rows show the heart and "Add to playlist". "Save queue as playlist" is enabled for every queue and
+- [x] `Services` gains `local_playlists: LocalPlaylists`.
+- [x] With no Jellyfin account the sidebar also shows Playlists and Favourites.
+- [x] Local song rows show the heart and "Add to playlist". "Save queue as playlist" is enabled for every queue and
   makes a local playlist when the queue holds any local song, else a Jellyfin playlist.
-- [ ] Playlists lists Jellyfin and local playlists, local ones with a "Local" badge. Add "New local playlist", rename
+- [x] Playlists lists Jellyfin and local playlists, local ones with a "Local" badge. Add "New local playlist", rename
   and delete for local playlists.
-- [ ] A local playlist page plays its mixed items. Unplayable items are greyed out; missing ones show as
+- [x] A local playlist page plays its mixed items. Unplayable items are greyed out; missing ones show as
   "Unavailable song". Each item has a context-menu Remove.
-- [ ] Playlist picker:
+- [x] Playlist picker:
   - Local playlist: accepts any song.
   - Jellyfin playlist with only Jellyfin songs: as today.
   - Jellyfin playlist with a local song in the selection: dialog "Jellyfin playlists can't hold local files. Lira
     will make a local copy, '<name> (local)', with this song added. The Jellyfin playlist stays as it is, so you'll
     have two versions." Confirm → `copy_with`.
-- [ ] The heart works on local songs, offline too. Favourites lists both sources, with the badge.
-- [ ] Switch the screens to the two-account queries and delete the old single-account ones in `store/library.rs`.
-- [ ] `desktop/PLAN.md`: replace "Local library later" with a pointer to this plan.
+- [x] The heart works on local songs, offline too. Favourites lists both sources, with the badge.
+- [x] Switch the screens to the two-account queries and delete the old single-account ones in `store/library.rs`.
+- [x] `desktop/PLAN.md`: replace "Local library later" with a pointer to this plan.
 - [ ] Manual check: local playlist with 2 local and 2 Jellyfin songs plays through; adding a local song to a
   Jellyfin playlist shows the warning, makes the copy and leaves the server playlist unchanged; favourite a local
   song offline; sign out → the local playlist shows its Jellyfin items as "Unavailable song".

@@ -73,7 +73,7 @@ impl Source for Songs {
             .on_add_to_queue(Message::Playback(Playback::AddToQueue(vec![
                 SourcedTrack::new(account, track.clone()),
             ])))
-            .edits(!states.is_offline(), Message::Edit)
+            .edits(states.can_edit(account), Message::Edit)
             .into()
     }
 
@@ -96,11 +96,6 @@ impl Source for Songs {
             return None;
         };
         let filter = self.filter;
-        let source = if filter.favorites_only {
-            "Favourites"
-        } else {
-            "Songs"
-        };
         Some(
             async move {
                 let tracks = store
@@ -109,7 +104,7 @@ impl Source for Songs {
                 Ok(Playback::Play {
                     tracks: SourcedTrack::all(account, tracks),
                     start: Some(0),
-                    source: source.to_string(),
+                    source: "Songs".to_string(),
                 })
             }
             .boxed(),
@@ -195,31 +190,5 @@ mod tests {
         assert_eq!(tracks[499].track.id, "t509");
         assert_eq!(start, Some(0));
         assert_eq!(source, "Songs");
-    }
-
-    #[tokio::test]
-    async fn favourites_play_under_their_own_name_and_only_from_a_song() {
-        let (store, account) = test_store().await;
-        let mut track = test_track("t1", "Song");
-        track.is_favorite = true;
-        store.upsert_tracks(account, vec![track]).await.unwrap();
-        let favourites = Songs {
-            filter: ListFilter {
-                favorites_only: true,
-                downloaded_only: false,
-            },
-        };
-
-        assert!(
-            favourites
-                .play(store.clone(), account, PlayFrom::Start)
-                .is_none()
-        );
-        let play = favourites
-            .play(store, account, PlayFrom::Item(0))
-            .unwrap()
-            .await
-            .unwrap();
-        assert!(matches!(play, Playback::Play { source, .. } if source == "Favourites"));
     }
 }
