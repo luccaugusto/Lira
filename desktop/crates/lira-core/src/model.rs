@@ -127,6 +127,27 @@ pub struct SourcedTrack {
     pub track: Track,
 }
 
+impl SourcedTrack {
+    pub fn new(account: AccountId, track: Track) -> Self {
+        Self { account, track }
+    }
+
+    /// `tracks`, all of `account`.
+    pub fn all(account: AccountId, tracks: impl IntoIterator<Item = Track>) -> Vec<Self> {
+        tracks
+            .into_iter()
+            .map(|track| Self::new(account, track))
+            .collect()
+    }
+
+    pub fn track_ref(&self) -> TrackRef {
+        TrackRef {
+            account: self.account,
+            id: self.track.id.clone(),
+        }
+    }
+}
+
 /// Names a track of any account.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TrackRef {

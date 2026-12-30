@@ -3,7 +3,7 @@
 
 use iced::widget::{button, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Fill};
-use lira_core::model::Track;
+use lira_core::model::SourcedTrack;
 use lira_core::playback::PlaybackState;
 use lira_core::queue::{PlayQueue, QueueEntry};
 
@@ -42,17 +42,17 @@ enum Place {
 }
 
 /// The songs the panel lists, in its order: what plays now, then what plays next.
-pub fn shown_track_ids(queue: &PlayQueue<Track>) -> Vec<String> {
+pub fn shown_track_ids(queue: &PlayQueue<SourcedTrack>) -> Vec<String> {
     queue
         .current()
         .into_iter()
         .chain(queue.added.iter())
         .chain(queue.upcoming())
-        .map(|entry| entry.item.id.clone())
+        .map(|entry| entry.item.track.id.clone())
         .collect()
 }
 
-fn place(queue: &PlayQueue<Track>, uid: i64) -> Option<Place> {
+fn place(queue: &PlayQueue<SourcedTrack>, uid: i64) -> Option<Place> {
     if queue.current().is_some_and(|e| e.uid == uid) {
         return Some(Place::Current);
     }
@@ -67,7 +67,7 @@ fn place(queue: &PlayQueue<Track>, uid: i64) -> Option<Place> {
 }
 
 /// The change that moves `uid` one row up or down within its section.
-fn moved(queue: &PlayQueue<Track>, uid: i64, up: bool) -> Option<Playback> {
+fn moved(queue: &PlayQueue<SourcedTrack>, uid: i64, up: bool) -> Option<Playback> {
     let step = |index: usize, len: usize| {
         let to = if up { index.checked_sub(1)? } else { index + 1 };
         (to < len).then_some((index, to))
@@ -85,7 +85,11 @@ fn moved(queue: &PlayQueue<Track>, uid: i64, up: bool) -> Option<Playback> {
 
 impl QueuePanel {
     /// Handles a message about `queue`; returns the change to what plays it asks for.
-    pub fn update(&mut self, message: Message, queue: &PlayQueue<Track>) -> Option<Playback> {
+    pub fn update(
+        &mut self,
+        message: Message,
+        queue: &PlayQueue<SourcedTrack>,
+    ) -> Option<Playback> {
         match message {
             Message::Select(uid) => {
                 self.selected = Some(uid);
@@ -103,7 +107,7 @@ impl QueuePanel {
     }
 
     /// Removes an added or upcoming song; the selection moves to the row that takes its place.
-    fn remove(&mut self, queue: &PlayQueue<Track>, uid: i64) -> Option<Playback> {
+    fn remove(&mut self, queue: &PlayQueue<SourcedTrack>, uid: i64) -> Option<Playback> {
         if matches!(place(queue, uid)?, Place::Current) {
             return None;
         }
@@ -165,13 +169,13 @@ impl QueuePanel {
             .into()
     }
 
-    fn row<'a>(&self, entry: &'a QueueEntry<Track>, place: Place) -> Element<'a, Message> {
+    fn row<'a>(&self, entry: &'a QueueEntry<SourcedTrack>, place: Place) -> Element<'a, Message> {
         let uid = entry.uid;
         let names = column![
-            text(&entry.item.name)
+            text(&entry.item.track.name)
                 .size(14)
                 .wrapping(text::Wrapping::None),
-            text(&entry.item.artist_names)
+            text(&entry.item.track.artist_names)
                 .size(12)
                 .wrapping(text::Wrapping::None)
                 .style(muted),
@@ -221,13 +225,13 @@ mod tests {
     use crate::screen::songs::test_track;
 
     /// Plays s0 of s0..s3, with x0 and x1 added: "Next in queue" is x0, x1 and "Next from" s1..s3.
-    fn queue() -> PlayQueue<Track> {
+    fn queue() -> PlayQueue<SourcedTrack> {
         let source: Vec<_> = ["s0", "s1", "s2", "s3"]
             .into_iter()
             .enumerate()
             .map(|(uid, id)| QueueEntry {
                 uid: uid as i64,
-                item: test_track(id, id),
+                item: SourcedTrack::new(1, test_track(id, id)),
             })
             .collect();
         PlayQueue {
@@ -237,11 +241,19 @@ mod tests {
             source,
             ..PlayQueue::default()
         }
-        .add(vec![test_track("x0", "x0"), test_track("x1", "x1")])
+        .add(SourcedTrack::all(
+            1,
+            [test_track("x0", "x0"), test_track("x1", "x1")],
+        ))
     }
 
-    fn uid(queue: &PlayQueue<Track>, id: &str) -> i64 {
-        queue.flat().iter().find(|e| e.item.id == id).unwrap().uid
+    fn uid(queue: &PlayQueue<SourcedTrack>, id: &str) -> i64 {
+        queue
+            .flat()
+            .iter()
+            .find(|e| e.item.track.id == id)
+            .unwrap()
+            .uid
     }
 
     #[test]

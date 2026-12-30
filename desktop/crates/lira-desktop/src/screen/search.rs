@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use iced::widget::{Space, column, container, scrollable, text};
 use iced::{Element, Fill, Subscription, Task};
-use lira_core::model::AccountId;
+use lira_core::model::{AccountId, SourcedTrack};
 use lira_core::store::Store;
 use lira_core::store::search::SearchResults;
 
@@ -122,7 +122,7 @@ impl Search {
                 self.covers.loaded(loaded);
                 Task::none()
             }
-            Message::Play(index) => match search_play(&self.results, index) {
+            Message::Play(index) => match search_play(self.account, &self.results, index) {
                 Some(playback) => Task::done(Message::Playback(playback)),
                 None => Task::none(),
             },
@@ -174,11 +174,11 @@ impl Search {
             content = content.push(text("Songs").size(20)).push(column(
                 results.tracks.iter().enumerate().map(|(index, track)| {
                     let handle = track_row::cover_key(track).and_then(|key| self.covers.get(&key));
-                    song_row(track, states)
+                    song_row(self.account, track, states)
                         .cover(handle)
                         .on_press(Message::Play(index))
                         .on_add_to_queue(Message::Playback(Playback::AddToQueue(vec![
-                            track.clone(),
+                            SourcedTrack::new(self.account, track.clone()),
                         ])))
                         .edits(!states.is_offline(), Message::Edit)
                         .into()
@@ -195,9 +195,12 @@ impl Search {
 }
 
 /// A found song plays on its own.
-fn search_play(results: &SearchResults, index: usize) -> Option<Playback> {
+fn search_play(account: AccountId, results: &SearchResults, index: usize) -> Option<Playback> {
     Some(Playback::Play {
-        tracks: vec![results.tracks.get(index)?.clone()],
+        tracks: vec![SourcedTrack::new(
+            account,
+            results.tracks.get(index)?.clone(),
+        )],
         start: Some(0),
         source: "Search".into(),
     })
@@ -288,14 +291,14 @@ mod tests {
         results.tracks.push(test_track("t1", "Come Together"));
         results.tracks.push(test_track("t2", "Something"));
         assert_eq!(
-            search_play(&results, 1),
+            search_play(1, &results, 1),
             Some(Playback::Play {
-                tracks: vec![test_track("t2", "Something")],
+                tracks: vec![SourcedTrack::new(1, test_track("t2", "Something"))],
                 start: Some(0),
                 source: "Search".into(),
             })
         );
-        assert_eq!(search_play(&results, 2), None);
+        assert_eq!(search_play(1, &results, 2), None);
     }
 
     #[test]

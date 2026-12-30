@@ -1,11 +1,10 @@
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use rand::rngs::StdRng;
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::clock::Clock;
-use crate::model::{Account, AccountId, Track, TrackRef};
+use crate::model::{SourcedTrack, TrackRef};
 use crate::playability::{Playability, playable_slice};
 use crate::queue::{PlayQueue, QueueEntry, RepeatMode};
 use crate::report::PlayReporter;
@@ -18,16 +17,14 @@ pub struct CoordinatorDeps {
     pub store: Store,
     pub reporter: PlayReporter,
     pub clock: Arc<dyn Clock>,
-    /// The signed-in account; each account has its own saved queue.
-    pub account: watch::Receiver<Option<Account>>,
     /// Which songs can play now. Songs that can't are left out of plays and skipped in the queue; a song that fails
-    /// to load while offline skips to the next one that can play.
+    /// to load while offline skips to the next one that can play. A playing song whose account signs out stops.
     pub playability: watch::Receiver<Playability>,
 }
 
 #[derive(Debug, Clone)]
 pub struct PlaybackState {
-    pub queue: Arc<PlayQueue<Track>>,
+    pub queue: Arc<PlayQueue<SourcedTrack>>,
     pub position_ms: u64,
     pub duration_ms: Option<u64>,
     pub paused: bool,
@@ -52,19 +49,19 @@ impl Default for PlaybackState {
 
 impl PlaybackState {
     /// The song playing now.
-    pub fn current(&self) -> Option<&QueueEntry<Track>> {
+    pub fn current(&self) -> Option<&QueueEntry<SourcedTrack>> {
         self.queue.current()
     }
 }
 
 enum Command {
     Play {
-        tracks: Vec<Track>,
+        tracks: Vec<SourcedTrack>,
         start_index: Option<usize>,
         source_name: String,
         shuffle: bool,
     },
-    AddToQueue(Vec<Track>),
+    AddToQueue(Vec<SourcedTrack>),
     SkipTo(i64),
     TogglePlayPause,
     Next,
@@ -104,7 +101,7 @@ impl PlaybackHandle {
     /// `start_index`'s can't.
     pub fn play(
         &self,
-        tracks: Vec<Track>,
+        tracks: Vec<SourcedTrack>,
         start_index: Option<usize>,
         source_name: impl Into<String>,
     ) {
@@ -117,7 +114,7 @@ impl PlaybackHandle {
     }
 
     /// Turns shuffle on and plays `tracks` from a random song, as `play` does.
-    pub fn shuffle(&self, tracks: Vec<Track>, source_name: impl Into<String>) {
+    pub fn shuffle(&self, tracks: Vec<SourcedTrack>, source_name: impl Into<String>) {
         self.send(Command::Play {
             tracks,
             start_index: None,
@@ -127,7 +124,7 @@ impl PlaybackHandle {
     }
 
     /// Adds the songs of `tracks` that can play right now to "Next in queue".
-    pub fn add_to_queue(&self, tracks: Vec<Track>) {
+    pub fn add_to_queue(&self, tracks: Vec<SourcedTrack>) {
         self.send(Command::AddToQueue(tracks));
     }
 
@@ -214,14 +211,12 @@ pub struct PlaybackCoordinator {
     store: Store,
     reporter: PlayReporter,
     clock: Arc<dyn Clock>,
-    account_rx: watch::Receiver<Option<Account>>,
-    account: Option<AccountId>,
     playability_rx: watch::Receiver<Playability>,
     playability: Playability,
     /// The current song failed to load and nothing has loaded since.
     failed: bool,
     rng: StdRng,
-    queue: Arc<PlayQueue<Track>>,
+    queue: Arc<PlayQueue<SourcedTrack>>,
     /// The entry the backend plays; `None` while it is idle.
     loaded: Option<Slot>,
     /// Entries handed to the backend as its next one since the last load, oldest first. The backend may still
@@ -266,8 +261,6 @@ impl PlaybackCoordinator {
             store: deps.store,
             reporter: deps.reporter,
             clock: deps.clock,
-            account_rx: deps.account,
-            account: None,
             playability_rx,
             playability,
             failed: false,
@@ -297,20 +290,15 @@ impl PlaybackCoordinator {
         mut events: mpsc::UnboundedReceiver<BackendEvent>,
         mut commands: mpsc::UnboundedReceiver<Command>,
     ) {
-        self.switch_account().await;
+        self.restore().await;
         self.publish();
-        let mut account_open = true;
         let mut playability_open = true;
         let mut events_open = true;
         let mut finished = None;
         loop {
-            // Biased: an event or account change sent before a command is handled before it.
+            // Biased: an event or playability change sent before a command is handled before it.
             tokio::select! {
                 biased;
-                changed = self.account_rx.changed(), if account_open => match changed {
-                    Ok(()) => self.switch_account().await,
-                    Err(_) => account_open = false,
-                },
                 changed = self.playability_rx.changed(), if playability_open => match changed {
                     Ok(()) => self.playability_changed().await,
                     Err(_) => playability_open = false,
@@ -371,7 +359,8 @@ impl PlaybackCoordinator {
                 self.save_queue().await;
             }
             Command::AddToQueue(tracks) => {
-                let tracks: Vec<Track> = tracks.into_iter().filter(|t| self.locatable(t)).collect();
+                let tracks: Vec<SourcedTrack> =
+                    tracks.into_iter().filter(|t| self.locatable(t)).collect();
                 if tracks.is_empty() {
                     return;
                 }
@@ -518,6 +507,15 @@ impl PlaybackCoordinator {
 
     async fn playability_changed(&mut self) {
         self.playability = self.playability_rx.borrow_and_update().clone();
+        let signed_out = self
+            .loaded
+            .and_then(|_| self.queue.current())
+            .is_some_and(|e| !self.playability.is_available(e.item.account));
+        if signed_out {
+            self.unload();
+            self.paused = true;
+            self.save_position().await;
+        }
         if self.failed && self.playability.is_offline() {
             self.skip_failed().await;
         }
@@ -573,28 +571,8 @@ impl PlaybackCoordinator {
         self.save_queue().await;
     }
 
-    async fn switch_account(&mut self) {
-        let account = self.account_rx.borrow_and_update().as_ref().map(|a| a.id);
-        if account == self.account {
-            return;
-        }
-        if self.loaded.is_some() {
-            self.save_position().await;
-        }
-        self.unload();
-        self.queue = Arc::default();
-        self.position_ms = 0;
-        self.duration_ms = None;
-        self.paused = true;
-        self.error = None;
-        self.failed = false;
-        self.account = account;
-        if let Some(account) = account {
-            self.restore(account).await;
-        }
-    }
-
-    async fn restore(&mut self, account: AccountId) {
+    /// Loads the saved queue, without the songs deleted since, paused where it was.
+    async fn restore(&mut self) {
         let saved = match self.store.saved_queue().await {
             Ok(Some(saved)) => saved,
             Ok(None) => return,
@@ -603,41 +581,34 @@ impl PlaybackCoordinator {
                 return;
             }
         };
-        let mut ids: Vec<String> = saved
-            .queue
-            .flat()
-            .iter()
-            .filter(|e| e.item.account == account)
-            .map(|e| e.item.id.clone())
-            .collect();
-        ids.sort();
-        ids.dedup();
-        let tracks: HashMap<String, Track> = match self.store.tracks_by_ids(account, ids).await {
-            Ok(tracks) => tracks.into_iter().map(|t| (t.id.clone(), t)).collect(),
+        let refs: Vec<TrackRef> = saved.queue.flat().iter().map(|e| e.item.clone()).collect();
+        let tracks = match self.store.sourced_tracks(&refs).await {
+            Ok(tracks) => tracks,
             Err(error) => {
                 tracing::warn!(%error, "couldn't read the saved queue's songs");
                 return;
             }
         };
-        // Songs deleted since, and songs of other accounts, are dropped.
         let queue = saved.queue.filter_map(|r| {
-            (r.account == account)
-                .then(|| tracks.get(&r.id).cloned())
-                .flatten()
+            let track = tracks.get(r)?.clone();
+            Some(SourcedTrack::new(r.account, track))
         });
-        let same_song = queue.current().map(|e| (account, e.item.id.as_str()))
-            == saved
-                .queue
-                .current()
-                .map(|e| (e.item.account, e.item.id.as_str()));
+        let same_song = queue.current().map(|e| e.item.track_ref())
+            == saved.queue.current().map(|e| e.item.clone());
         let position_ms = if same_song {
             saved.position_ms.max(0) as u64
         } else {
             0
         };
         self.queue = Arc::new(queue);
-        if self.queue.current().is_some() {
-            self.load_current(position_ms, true);
+        // The session signs in after the coordinator starts: a Jellyfin song waits for a resume to load.
+        match self.queue.current() {
+            Some(e) if self.locatable(&e.item) => self.load_current(position_ms, true),
+            Some(_) => {
+                self.position_ms = position_ms;
+                self.duration_ms = self.current_duration();
+            }
+            None => {}
         }
     }
 
@@ -665,7 +636,7 @@ impl PlaybackCoordinator {
         let Some((uid, location)) = self
             .queue
             .current()
-            .and_then(|e| Some((e.uid, self.locator.locate(&e.item)?)))
+            .and_then(|e| Some((e.uid, self.locate(&e.item)?)))
         else {
             self.unload();
             return;
@@ -718,12 +689,12 @@ impl PlaybackCoordinator {
         } else {
             self.following()?
         };
-        Some((entry.uid, self.locator.locate(&entry.item)?))
+        Some((entry.uid, self.locate(&entry.item)?))
     }
 
     /// The first playable entry after the current one. Repeating all, that is the current one again when nothing
     /// else can play.
-    fn following(&self) -> Option<&QueueEntry<Track>> {
+    fn following(&self) -> Option<&QueueEntry<SourcedTrack>> {
         self.queue.next_where(|t| self.locatable(t)).or_else(|| {
             self.queue
                 .current()
@@ -754,7 +725,7 @@ impl PlaybackCoordinator {
 
     async fn change_queue(
         &mut self,
-        change: impl FnOnce(&PlayQueue<Track>, &mut StdRng) -> PlayQueue<Track>,
+        change: impl FnOnce(&PlayQueue<SourcedTrack>, &mut StdRng) -> PlayQueue<SourcedTrack>,
     ) {
         self.queue = Arc::new(change(&self.queue, &mut self.rng));
         self.sync_next(false);
@@ -804,12 +775,12 @@ impl PlaybackCoordinator {
     }
 
     fn report(&mut self) {
-        let track_id = self
+        let track = self
             .loaded
             .and_then(|_| self.queue.current())
-            .map(|e| e.item.id.clone());
+            .map(|e| (e.item.account, e.item.track.id.clone()));
         self.reporter.update(
-            track_id.as_deref(),
+            track.as_ref().map(|(account, id)| (*account, id.as_str())),
             self.position_ms as i64,
             self.duration_ms.map(|d| d as i64),
             self.paused,
@@ -817,26 +788,14 @@ impl PlaybackCoordinator {
     }
 
     async fn save_queue(&mut self) {
-        let Some(account) = self.account else {
-            return;
-        };
         self.last_position_save_ms = self.clock.now_ms();
-        let refs = self.queue.filter_map(|t| {
-            Some(TrackRef {
-                account,
-                id: t.id.clone(),
-            })
-        });
+        let refs = self.queue.filter_map(|t| Some(t.track_ref()));
         if let Err(error) = self.store.save_queue(&refs, self.position_ms as i64).await {
-            // A save can race sign-out, which deletes the account it belongs to.
             tracing::warn!(%error, "couldn't save the queue");
         }
     }
 
     async fn save_position(&mut self) {
-        if self.account.is_none() {
-            return;
-        }
         self.last_position_save_ms = self.clock.now_ms();
         if let Err(error) = self
             .store
@@ -881,12 +840,16 @@ impl PlaybackCoordinator {
     fn current_duration(&self) -> Option<u64> {
         self.queue
             .current()
-            .and_then(|e| e.item.duration_ms)
+            .and_then(|e| e.item.track.duration_ms)
             .map(|d| d.max(0) as u64)
     }
 
-    fn locatable(&self, track: &Track) -> bool {
-        self.playability.is_playable(&track.id) && self.locator.locate(track).is_some()
+    fn locatable(&self, song: &SourcedTrack) -> bool {
+        self.playability.is_playable(song.account, &song.track.id) && self.locate(song).is_some()
+    }
+
+    fn locate(&self, song: &SourcedTrack) -> Option<Location> {
+        self.locator.locate(song.account, &song.track)
     }
 
     fn fresh_token(&mut self) -> EntryToken {
@@ -901,7 +864,7 @@ mod tests {
     use crate::clock::FakeClock;
     use crate::history::PlayHistory;
     use crate::history::tests::{FakePlayHistoryServer, add_account, pending_ids};
-    use crate::model::{PlayReport, TrackRef};
+    use crate::model::{Account, AccountId, PlayReport, Track, TrackRef};
     use crate::report::tests::FakePlayReportServer;
     use std::collections::HashSet;
     use std::sync::Mutex;
@@ -980,7 +943,7 @@ mod tests {
     }
 
     impl Locator for FakeLocator {
-        fn locate(&self, track: &Track) -> Option<Location> {
+        fn locate(&self, _account: AccountId, track: &Track) -> Option<Location> {
             (!self.unplayable.contains(&track.id)).then(|| Location::Stream {
                 url: track.id.clone(),
                 headers: Vec::new(),
@@ -1005,9 +968,7 @@ mod tests {
         }
     }
 
-    fn album() -> Vec<Track> {
-        ["s0", "s1", "s2", "s3"].map(track).to_vec()
-    }
+    const ALBUM: [&str; 4] = ["s0", "s1", "s2", "s3"];
 
     struct Harness {
         handle: PlaybackHandle,
@@ -1019,14 +980,23 @@ mod tests {
         online: watch::Sender<bool>,
         playability: watch::Sender<Playability>,
         store: Store,
+        /// The account signed in at the start.
+        jellyfin: AccountId,
+        local: AccountId,
     }
 
+    /// A store with songs s0 to s3 and x on a Jellyfin account and l0 to l2 on the local one.
     async fn new_store() -> (Store, Account) {
         let store = Store::open_in_memory().unwrap();
         let id = add_account(&store, "user").await;
-        let mut tracks = album();
+        let mut tracks: Vec<Track> = ALBUM.map(track).to_vec();
         tracks.push(track("x"));
         store.upsert_tracks(id, tracks).await.unwrap();
+        let local = store.local_account().await.unwrap();
+        store
+            .upsert_tracks(local, ["l0", "l1", "l2"].map(track).to_vec())
+            .await
+            .unwrap();
         let account = store.account(id).await.unwrap().unwrap();
         (store, account)
     }
@@ -1038,13 +1008,31 @@ mod tests {
         }
 
         async fn with(store: Store, account: Account, unplayable: &[&str]) -> Self {
+            Self::build(store, account, unplayable, true).await
+        }
+
+        /// A coordinator that starts with `account` signed in, or with nobody signed in yet.
+        async fn build(
+            store: Store,
+            account: Account,
+            unplayable: &[&str],
+            signed_in: bool,
+        ) -> Self {
             let calls = Arc::new(Mutex::new(Vec::new()));
             let (events, events_rx) = mpsc::unbounded_channel();
             let reports = Arc::new(FakePlayReportServer::default());
             let clock = Arc::new(FakeClock::new(0));
+            let jellyfin = account.id;
+            let local = store.local_account().await.unwrap();
             let account_tx = watch::channel(Some(account)).0;
             let online = watch::channel(true).0;
-            let playability = watch::channel(Playability::default()).0;
+            let playability = watch::channel(Playability::new(
+                true,
+                signed_in.then_some(jellyfin),
+                local,
+                [],
+            ))
+            .0;
             let account = account_tx.subscribe();
             let reporter = PlayReporter::spawn(
                 reports.clone(),
@@ -1060,7 +1048,6 @@ mod tests {
                 store: store.clone(),
                 reporter,
                 clock: clock.clone(),
-                account,
                 playability: playability.subscribe(),
             };
             let handle =
@@ -1076,14 +1063,41 @@ mod tests {
                 online,
                 playability,
                 store,
+                jellyfin,
+                local,
             }
+        }
+
+        /// The Jellyfin song `id`.
+        fn song(&self, id: &str) -> SourcedTrack {
+            SourcedTrack::new(self.jellyfin, track(id))
+        }
+
+        fn local_song(&self, id: &str) -> SourcedTrack {
+            SourcedTrack::new(self.local, track(id))
+        }
+
+        fn album(&self) -> Vec<SourcedTrack> {
+            ALBUM.map(|id| self.song(id)).to_vec()
+        }
+
+        /// Signs out of Jellyfin, as the session and playability tell the coordinator.
+        async fn sign_out(&self) {
+            self.account.send_replace(None);
+            self.playability
+                .send_replace(Playability::new(true, None, self.local, []));
+            self.handle.settled().await;
         }
 
         /// Turns offline with only `downloaded` playable.
         async fn go_offline(&self, downloaded: &[&str]) {
             let downloaded = downloaded.iter().map(|s| s.to_string());
-            self.playability
-                .send_replace(Playability::new(false, downloaded));
+            self.playability.send_replace(Playability::new(
+                false,
+                Some(self.jellyfin),
+                self.local,
+                downloaded,
+            ));
             self.handle.settled().await;
         }
 
@@ -1101,12 +1115,12 @@ mod tests {
         }
 
         fn current(&self) -> Option<String> {
-            self.state().current().map(|e| e.item.id.clone())
+            self.state().current().map(|e| e.item.track.id.clone())
         }
 
         /// Plays the album from `index` and returns the tokens of the loaded song and of the preloaded one.
         async fn play_album(&self, index: usize) -> (EntryToken, Option<EntryToken>) {
-            self.handle.play(album(), Some(index), "Album");
+            self.handle.play(self.album(), Some(index), "Album");
             self.handle.settled().await;
             match self.take_calls().as_slice() {
                 [Call::Load { current, next, .. }] => (current.0, next.as_ref().map(|n| n.0)),
@@ -1150,7 +1164,7 @@ mod tests {
     #[tokio::test]
     async fn playing_an_album_loads_the_first_song_and_preloads_the_second() {
         let h = Harness::new().await;
-        h.handle.play(album(), Some(0), "Album");
+        h.handle.play(h.album(), Some(0), "Album");
         h.handle.settled().await;
 
         let calls = h.take_calls();
@@ -1187,7 +1201,7 @@ mod tests {
         let h = Harness::new().await;
         h.play_album(0).await;
 
-        h.handle.add_to_queue(vec![track("x")]);
+        h.handle.add_to_queue(vec![h.song("x")]);
         h.handle.settled().await;
 
         assert_eq!(songs(&h.take_calls()), ["next x"]);
@@ -1291,19 +1305,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_restore_keeps_only_the_accounts_songs() {
+    async fn a_restore_brings_back_a_mixed_queue_without_deleted_songs() {
         let (store, account) = new_store().await;
         let local = store.local_account().await.unwrap();
-        store.upsert_tracks(local, vec![track("s0")]).await.unwrap();
+        let r = |account, id: &str| TrackRef {
+            account,
+            id: id.into(),
+        };
         let refs = vec![
-            TrackRef {
-                account: local,
-                id: "s0".into(),
-            },
-            TrackRef {
-                account: account.id,
-                id: "s1".into(),
-            },
+            r(local, "l0"),
+            r(account.id, "s1"),
+            r(local, "gone"),
+            r(account.id, "s2"),
         ];
         let saved = PlayQueue::<TrackRef>::default().start(
             refs,
@@ -1316,9 +1329,55 @@ mod tests {
         let h = Harness::with(store, account, &[]).await;
 
         let state = h.state();
-        assert_eq!(state.queue.source.len(), 1);
+        let restored: Vec<TrackRef> = state
+            .queue
+            .flat()
+            .iter()
+            .map(|e| e.item.track_ref())
+            .collect();
+        assert_eq!(
+            restored,
+            [r(local, "l0"), r(h.jellyfin, "s1"), r(h.jellyfin, "s2")]
+        );
         assert_eq!(h.current().as_deref(), Some("s1"));
         assert_eq!(state.position_ms, 9_000);
+    }
+
+    #[tokio::test]
+    async fn a_restored_song_of_an_account_not_signed_in_yet_loads_on_resume() {
+        let (store, account) = new_store().await;
+        let r = |id: &str| TrackRef {
+            account: account.id,
+            id: id.into(),
+        };
+        let saved = PlayQueue::<TrackRef>::default().start(
+            vec![r("s0"), r("s1")],
+            Some(1),
+            None,
+            &mut rand::make_rng::<StdRng>(),
+        );
+        store.save_queue(&saved, 9_000).await.unwrap();
+
+        let h = Harness::build(store, account, &[], false).await;
+        assert_eq!(h.take_calls(), []);
+        assert_eq!(h.current().as_deref(), Some("s1"));
+        assert_eq!(h.state().position_ms, 9_000);
+
+        h.playability
+            .send_replace(Playability::new(true, Some(h.jellyfin), h.local, []));
+        h.handle.toggle_play_pause();
+        h.handle.settled().await;
+
+        let calls = h.take_calls();
+        assert_eq!(songs(&calls), ["load s1 next -"]);
+        assert!(matches!(
+            calls.as_slice(),
+            [Call::Load {
+                start_ms: 9_000,
+                paused: false,
+                ..
+            }]
+        ));
     }
 
     #[tokio::test]
@@ -1353,7 +1412,7 @@ mod tests {
         h.handle.settled().await;
         assert_eq!(songs(&h.take_calls()), ["load s2 next s3"]);
 
-        h.handle.play(album(), Some(1), "Album");
+        h.handle.play(h.album(), Some(1), "Album");
         h.handle.settled().await;
         assert_eq!(h.take_calls(), []);
         assert_eq!(h.current().as_deref(), Some("s2"));
@@ -1364,7 +1423,7 @@ mod tests {
         let (store, account) = new_store().await;
         let h = Harness::with(store, account, &["s1"]).await;
 
-        h.handle.play(album(), Some(0), "Album");
+        h.handle.play(h.album(), Some(0), "Album");
         h.handle.settled().await;
 
         assert_eq!(songs(&h.take_calls()), ["load s0 next s2"]);
@@ -1376,7 +1435,7 @@ mod tests {
         let (_, song1) = h.play_album(0).await;
         let song1 = song1.unwrap();
 
-        h.handle.add_to_queue(vec![track("x")]);
+        h.handle.add_to_queue(vec![h.song("x")]);
         h.handle.settled().await;
         let calls = h.take_calls();
         let [Call::SetNext(Some((x_token, x)))] = calls.as_slice() else {
@@ -1392,7 +1451,7 @@ mod tests {
             .queue
             .added
             .iter()
-            .map(|e| e.item.id.clone())
+            .map(|e| e.item.track.id.clone())
             .collect();
         assert_eq!(added, ["x"]);
         let calls = h.take_calls();
@@ -1608,12 +1667,12 @@ mod tests {
         let h = Harness::new().await;
         h.go_offline(&["s1", "s3"]).await;
 
-        h.handle.play(album(), Some(0), "Album");
+        h.handle.play(h.album(), Some(0), "Album");
         h.handle.settled().await;
         assert!(h.take_calls().is_empty());
         assert_eq!(h.current(), None);
 
-        h.handle.play(album(), None, "Album");
+        h.handle.play(h.album(), None, "Album");
         h.handle.settled().await;
         assert_eq!(songs(&h.take_calls()), ["load s1 next s3"]);
         let queued: Vec<String> = h
@@ -1621,7 +1680,7 @@ mod tests {
             .queue
             .flat()
             .iter()
-            .map(|e| e.item.id.clone())
+            .map(|e| e.item.track.id.clone())
             .collect();
         assert_eq!(queued, ["s1", "s3"]);
     }
@@ -1633,7 +1692,7 @@ mod tests {
         h.go_offline(&["s0", "s1"]).await;
         h.take_calls();
 
-        h.handle.add_to_queue(vec![track("x")]);
+        h.handle.add_to_queue(vec![h.song("x")]);
         h.handle.settled().await;
 
         assert!(h.take_calls().is_empty());
@@ -1723,7 +1782,7 @@ mod tests {
     #[tokio::test]
     async fn repeat_all_with_one_song_preloads_it_again() {
         let h = Harness::new().await;
-        h.handle.play(vec![track("s0")], Some(0), "Single");
+        h.handle.play(vec![h.song("s0")], Some(0), "Single");
         h.handle.settled().await;
         assert_eq!(songs(&h.take_calls()), ["load s0 next -"]);
 
@@ -1736,7 +1795,7 @@ mod tests {
     #[tokio::test]
     async fn repeat_all_with_one_song_starts_it_again_when_it_ends() {
         let h = Harness::new().await;
-        h.handle.play(vec![track("s0")], Some(0), "Single");
+        h.handle.play(vec![h.song("s0")], Some(0), "Single");
         h.handle.settled().await;
         let calls = h.take_calls();
         let [Call::Load { current, .. }] = calls.as_slice() else {
@@ -1757,11 +1816,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_play_stopped_by_an_account_switch_is_kept_for_the_account_that_played_it() {
+    async fn a_play_stopped_by_a_sign_out_is_kept_for_the_account_that_played_it() {
         let h = Harness::new().await;
-        let old_account = h.account.borrow().as_ref().unwrap().id;
-        let other_id = add_account(&h.store, "other").await;
-        let other = h.store.account(other_id).await.unwrap().unwrap();
         let (token, _) = h.play_album(0).await;
         h.send(BackendEvent::Position {
             token,
@@ -1777,19 +1833,15 @@ mod tests {
         .await;
         h.online.send_replace(false);
 
-        h.account.send_replace(Some(other));
-        h.handle.settled().await;
+        h.sign_out().await;
         h.handle.shutdown().await;
 
-        assert_eq!(pending_ids(&h.store, old_account).await, ["s0"]);
-        assert!(pending_ids(&h.store, other_id).await.is_empty());
-        assert_eq!(h.current(), None);
+        assert_eq!(pending_ids(&h.store, h.jellyfin).await, ["s0"]);
     }
 
     #[tokio::test]
-    async fn an_account_switch_saves_the_old_accounts_position() {
-        let (store, account) = new_store().await;
-        let h = Harness::with(store.clone(), account.clone(), &[]).await;
+    async fn a_sign_out_stops_the_song_but_keeps_the_queue_and_its_position() {
+        let h = Harness::new().await;
         let (token, _) = h.play_album(0).await;
         h.send(BackendEvent::Position {
             token,
@@ -1798,12 +1850,125 @@ mod tests {
         })
         .await;
 
-        h.account.send_replace(None);
+        h.sign_out().await;
+
+        assert_eq!(h.take_calls(), [Call::Stop]);
+        assert_eq!(h.current().as_deref(), Some("s0"));
+        assert_eq!(h.state().queue.source.len(), 4);
+        assert!(h.state().paused);
+        let saved = h.store.saved_queue().await.unwrap().unwrap();
+        assert_eq!(saved.position_ms, 3_000);
+        assert_eq!(saved.queue.source.len(), 4);
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_keeps_the_queue() {
+        let h = Harness::new().await;
+        h.handle.play(
+            vec![h.local_song("l0"), h.local_song("l1")],
+            Some(0),
+            "Local",
+        );
+        h.handle.settled().await;
+        h.take_calls();
+        let other_id = add_account(&h.store, "other").await;
+        let other = h.store.account(other_id).await.unwrap().unwrap();
+
+        h.account.send_replace(Some(other));
+        h.playability
+            .send_replace(Playability::new(true, Some(other_id), h.local, []));
         h.handle.settled().await;
 
-        let saved = store.saved_queue().await.unwrap().unwrap();
-        assert_eq!(saved.position_ms, 3_000);
-        assert_eq!(h.take_calls(), [Call::Stop]);
+        assert_eq!(h.take_calls(), []);
+        assert_eq!(h.current().as_deref(), Some("l0"));
+        assert!(!h.state().paused);
+    }
+
+    #[tokio::test]
+    async fn a_mixed_queue_preloads_across_sources() {
+        let h = Harness::new().await;
+        let (local, jellyfin) = (h.local_song("l0"), h.song("s0"));
+        h.handle
+            .play(vec![local, jellyfin, h.local_song("l1")], Some(0), "Mix");
+        h.handle.settled().await;
+        let calls = h.take_calls();
+        let [Call::Load { next, .. }] = calls.as_slice() else {
+            panic!("expected one load, got {calls:?}");
+        };
+        assert_eq!(songs(&calls), ["load l0 next s0"]);
+
+        h.send(BackendEvent::AdvancedToNext {
+            token: next.as_ref().unwrap().0,
+        })
+        .await;
+
+        assert_eq!(h.current().as_deref(), Some("s0"));
+        assert_eq!(songs(&h.take_calls()), ["next l1"]);
+    }
+
+    #[tokio::test]
+    async fn after_a_sign_out_jellyfin_songs_are_skipped() {
+        let h = Harness::new().await;
+        h.handle.play(
+            vec![h.local_song("l0"), h.song("s0"), h.local_song("l1")],
+            Some(0),
+            "Mix",
+        );
+        h.handle.settled().await;
+        h.take_calls();
+
+        h.sign_out().await;
+        assert_eq!(songs(&h.take_calls()), ["next l1"]);
+
+        h.handle.next();
+        h.handle.settled().await;
+        assert_eq!(h.current().as_deref(), Some("l1"));
+
+        h.handle.add_to_queue(vec![h.song("x")]);
+        h.handle.settled().await;
+        assert!(h.state().queue.added.is_empty());
+    }
+
+    #[tokio::test]
+    async fn offline_local_songs_still_play() {
+        let h = Harness::new().await;
+        h.go_offline(&[]).await;
+
+        h.handle
+            .play(vec![h.song("s0"), h.local_song("l0")], None, "Mix");
+        h.handle.settled().await;
+
+        assert_eq!(songs(&h.take_calls()), ["load l0 next -"]);
+    }
+
+    #[tokio::test]
+    async fn a_local_song_sends_no_play_report_and_keeps_no_pending_play() {
+        let h = Harness::new().await;
+        h.online.send_replace(false);
+        h.handle.play(vec![h.local_song("l0")], Some(0), "Local");
+        h.handle.settled().await;
+        let calls = h.take_calls();
+        let [Call::Load { current, .. }] = calls.as_slice() else {
+            panic!("expected one load, got {calls:?}");
+        };
+        let token = current.0;
+        h.send(BackendEvent::Position {
+            token,
+            position_ms: 190_000,
+            duration_ms: Some(200_000),
+        })
+        .await;
+        h.send(BackendEvent::Ended {
+            token,
+            position_ms: 200_000,
+        })
+        .await;
+        h.online.send_replace(true);
+        h.handle.shutdown().await;
+
+        assert_eq!(*h.reports.sent.lock().unwrap(), []);
+        assert!(pending_ids(&h.store, h.local).await.is_empty());
+        assert!(pending_ids(&h.store, h.jellyfin).await.is_empty());
     }
 
     #[tokio::test]
@@ -1840,7 +2005,7 @@ mod tests {
         assert_eq!(saved.position_ms, 7_000);
         assert!(h.state().paused);
 
-        h.handle.play(album(), Some(1), "Album");
+        h.handle.play(h.album(), Some(1), "Album");
         h.handle.settled().await;
         h.handle.shutdown().await;
         assert_eq!(h.take_calls(), []);

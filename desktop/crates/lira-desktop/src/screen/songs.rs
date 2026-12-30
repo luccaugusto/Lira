@@ -4,7 +4,7 @@ use futures::FutureExt;
 use futures::future::BoxFuture;
 use iced::Element;
 use iced::widget::image::Handle;
-use lira_core::model::{AccountId, Track};
+use lira_core::model::{AccountId, SourcedTrack, Track};
 use lira_core::store::library::ListFilter;
 use lira_core::store::{Store, StoreError};
 
@@ -61,15 +61,18 @@ impl Source for Songs {
 
     fn row<'a>(
         &self,
+        account: AccountId,
         index: usize,
         track: &'a Track,
         cover: Option<&'a Handle>,
         states: &SongStates,
     ) -> Element<'a, Message> {
-        song_row(track, states)
+        song_row(account, track, states)
             .cover(cover)
             .on_press(Message::Play(PlayFrom::Item(index)))
-            .on_add_to_queue(Message::Playback(Playback::AddToQueue(vec![track.clone()])))
+            .on_add_to_queue(Message::Playback(Playback::AddToQueue(vec![
+                SourcedTrack::new(account, track.clone()),
+            ])))
             .edits(!states.is_offline(), Message::Edit)
             .into()
     }
@@ -104,7 +107,7 @@ impl Source for Songs {
                     .tracks(account, filter, index as i64, SONGS_TO_QUEUE)
                     .await?;
                 Ok(Playback::Play {
-                    tracks,
+                    tracks: SourcedTrack::all(account, tracks),
                     start: Some(0),
                     source: source.to_string(),
                 })
@@ -188,8 +191,8 @@ mod tests {
             panic!("expected a play");
         };
         assert_eq!(tracks.len(), 500);
-        assert_eq!(tracks[0].id, "t010");
-        assert_eq!(tracks[499].id, "t509");
+        assert_eq!(tracks[0].track.id, "t010");
+        assert_eq!(tracks[499].track.id, "t509");
         assert_eq!(start, Some(0));
         assert_eq!(source, "Songs");
     }

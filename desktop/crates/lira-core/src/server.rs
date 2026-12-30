@@ -132,7 +132,7 @@ pub enum Location {
 }
 
 pub trait Locator: Send + Sync {
-    fn locate(&self, track: &Track) -> Option<Location>;
+    fn locate(&self, account: AccountId, track: &Track) -> Option<Location>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

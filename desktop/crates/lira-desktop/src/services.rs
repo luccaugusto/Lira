@@ -13,7 +13,7 @@ use lira_core::downloads::transport::HttpDownloadTransport;
 use lira_core::downloads::{DownloadedSongs, Downloads};
 use lira_core::favorites::Favorites;
 use lira_core::history::{PlayHistory, PlayHistoryUploader};
-use lira_core::model::{Account, PlayReport, Track};
+use lira_core::model::{Account, AccountId, PlayReport, Track};
 use lira_core::playability::{self, Playability};
 use lira_core::playback::{CoordinatorDeps, PlaybackCoordinator, PlaybackHandle, PlaybackState};
 use lira_core::playlists::PlaylistEditor;
@@ -125,7 +125,12 @@ impl Services {
         session.add_sign_out_hook(downloads.sign_out_hook());
         let (downloaded, downloaded_rx) = watch::channel(HashSet::new());
         tokio::spawn(follow_downloaded(downloads.songs(), downloaded));
-        let playability = playability::follow(connectivity.online(), downloaded_rx);
+        let playability = playability::follow(
+            connectivity.online(),
+            downloaded_rx,
+            session.account(),
+            store.local_account().await?,
+        );
 
         let covers_dir = CoverCache::default_dir().unwrap_or_else(|| data_dir.join("covers"));
         let covers = CoverCache::new(
@@ -156,7 +161,10 @@ impl Services {
 
         let locator = Arc::new(SongLocator {
             downloads: downloads.clone(),
-            stream: StreamLocator(client.clone()),
+            stream: StreamLocator {
+                client: client.clone(),
+                account: session.account(),
+            },
             online: connectivity.online(),
         });
         let playback = Playback {
@@ -228,11 +236,10 @@ async fn start_playback(
 ) -> Result<PlaybackHandle, StartError> {
     let (events, events_rx) = mpsc::unbounded_channel();
     let backend = MpvBackend::new(events)?;
-    let account = session.account();
     let reporter = PlayReporter::spawn(
         playback.server,
         playback.history,
-        account.clone(),
+        session.account(),
         playback.online,
         Arc::new(SystemClock),
     );
@@ -244,7 +251,6 @@ async fn start_playback(
             store: store.clone(),
             reporter,
             clock: Arc::new(SystemClock),
-            account,
             playability: playback.playability,
         },
     );
@@ -260,18 +266,29 @@ async fn start_playback(
     Ok(handle)
 }
 
-/// Plays songs as streams from the signed-in server; nothing while signed out.
-struct StreamLocator(JellyfinClient);
+/// Plays songs of the signed-in account as streams from its server; nothing while signed out.
+struct StreamLocator {
+    client: JellyfinClient,
+    account: watch::Receiver<Option<Account>>,
+}
 
 impl Locator for StreamLocator {
-    fn locate(&self, track: &Track) -> Option<Location> {
-        let url = self.0.stream_url(&track.id)?;
-        let headers = self.0.stream_headers();
+    fn locate(&self, account: AccountId, track: &Track) -> Option<Location> {
+        if !is_signed_in(&self.account, account) {
+            return None;
+        }
+        let url = self.client.stream_url(&track.id)?;
+        let headers = self.client.stream_headers();
         (!headers.is_empty()).then_some(Location::Stream { url, headers })
     }
 }
 
-/// Plays a song from its downloaded file while that is on disk, else streams it while online.
+fn is_signed_in(signed_in: &watch::Receiver<Option<Account>>, account: AccountId) -> bool {
+    signed_in.borrow().as_ref().is_some_and(|a| a.id == account)
+}
+
+/// Plays a song of the signed-in account from its downloaded file while that is on disk, else
+/// streams it while online.
 struct SongLocator {
     downloads: Downloads,
     stream: StreamLocator,
@@ -279,11 +296,14 @@ struct SongLocator {
 }
 
 impl Locator for SongLocator {
-    fn locate(&self, track: &Track) -> Option<Location> {
+    fn locate(&self, account: AccountId, track: &Track) -> Option<Location> {
+        if !is_signed_in(&self.stream.account, account) {
+            return None;
+        }
         choose_location(
             self.downloads.local_file(&track.id),
             *self.online.borrow(),
-            || self.stream.locate(track),
+            || self.stream.locate(account, track),
         )
     }
 }
@@ -529,10 +549,29 @@ mod tests {
         JellyfinClient::new("http://server", device, token.map(Into::into))
     }
 
+    const SIGNED_IN: AccountId = 1;
+
+    fn stream_locator(token: Option<&str>, signed_in: Option<AccountId>) -> StreamLocator {
+        let account = signed_in.map(|id| Account {
+            id,
+            kind: lira_core::model::AccountKind::Jellyfin,
+            server_id: "server".into(),
+            server_url: "http://server".into(),
+            server_name: "Server".into(),
+            user_id: "user".into(),
+            user_name: "User".into(),
+        });
+        StreamLocator {
+            client: client(token),
+            account: watch::channel(account).1,
+        }
+    }
+
     #[test]
     fn streams_carry_the_token_only_in_one_header() {
-        let locator = StreamLocator(client(Some("tok")));
-        let Some(Location::Stream { url, headers }) = locator.locate(&test_track("t1", "Song"))
+        let locator = stream_locator(Some("tok"), Some(SIGNED_IN));
+        let Some(Location::Stream { url, headers }) =
+            locator.locate(SIGNED_IN, &test_track("t1", "Song"))
         else {
             panic!("expected a stream");
         };
@@ -543,8 +582,22 @@ mod tests {
 
     #[test]
     fn nothing_plays_while_signed_out() {
-        let locator = StreamLocator(client(None));
-        assert!(locator.locate(&test_track("t1", "Song")).is_none());
+        let locator = stream_locator(None, None);
+        assert!(
+            locator
+                .locate(SIGNED_IN, &test_track("t1", "Song"))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn songs_of_another_account_dont_stream() {
+        let locator = stream_locator(Some("tok"), Some(SIGNED_IN));
+        assert!(
+            locator
+                .locate(SIGNED_IN + 1, &test_track("t1", "Song"))
+                .is_none()
+        );
     }
 
     fn stream() -> Option<Location> {

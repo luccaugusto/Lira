@@ -209,8 +209,8 @@ enough, stop and ask instead of editing `store/`.
 
 ## Task 3: Mixed queue (PR 1)
 
-- [ ] `server.rs`: `pub trait Locator: Send + Sync { fn locate(&self, account: AccountId, track: &Track) -> Option<Location>; }`
-- [ ] `playability.rs`:
+- [x] `server.rs`: `pub trait Locator: Send + Sync { fn locate(&self, account: AccountId, track: &Track) -> Option<Location>; }`
+- [x] `playability.rs`:
 
   ```rust
   impl Playability {
@@ -225,22 +225,22 @@ enough, stop and ask instead of editing `store/`.
       local: AccountId,
   ) -> watch::Receiver<Playability>;
   ```
-- [ ] `playback.rs`:
+- [x] `playback.rs`:
   - `PlaybackHandle::play(tracks: Vec<SourcedTrack>, start_index, source_name)` and `add_to_queue(Vec<SourcedTrack>)`;
     the coordinator holds `PlayQueue<SourcedTrack>` and `PlaybackState`'s queue carries `SourcedTrack`.
   - `CoordinatorDeps.account` is the signed-in Jellyfin account, used only for playability and reporting. A change
     no longer reloads or clears the queue.
   - Restore the queue once at spawn from `queue_state`, via `sourced_tracks`, dropping refs whose rows are gone.
   - After sign-out, the live queue keeps Jellyfin entries as unplayable until restart.
-- [ ] `report.rs`, `history.rs`: report or record a pending play only when the song's account is the signed-in
+- [x] `report.rs`, `history.rs`: report or record a pending play only when the song's account is the signed-in
   Jellyfin account. Local songs are never reported.
-- [ ] `lira-desktop`, signature changes only:
+- [x] `lira-desktop`, signature changes only:
   - `services.rs`: `StreamLocator`/`SongLocator` take the account and return `None` for any account other than the
     signed-in one; `playability::follow` gets the account receiver and the local account.
   - `play`/`add_to_queue` call sites in `app.rs`, `library.rs`, `message.rs`, `widget/track_row.rs`,
     `screen/{album, artist, playlist, search, songs}.rs` wrap tracks with the screen's account.
   - `player_bar.rs`, `queue_panel.rs`, `mpris.rs` read `.track` from `SourcedTrack`.
-- [ ] Tests:
+- [x] Tests:
   - Existing coordinator tests moved to `SourcedTrack`.
   - Mixed queue (local, Jellyfin, local) preloads across sources.
   - Account change does not clear the queue.
@@ -249,7 +249,7 @@ enough, stop and ask instead of editing `store/`.
   - Coordinator restores a mixed saved queue; restore drops refs whose rows are gone.
   - `Playability`: local always playable, also offline; another account never; signed-in account follows the
     existing 4 cases.
-- [ ] Stop and ask if a test relies on the queue resetting on sign-out in a way the design does not cover.
+- [x] Stop and ask if a test relies on the queue resetting on sign-out in a way the design does not cover.
 
 ## Task 4: Local favourites and `LocalPlaylists` (PR 3)
 
