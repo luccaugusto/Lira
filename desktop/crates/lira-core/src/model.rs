@@ -120,6 +120,20 @@ pub struct Track {
     pub date_created: Option<i64>,
 }
 
+/// A track together with the account it belongs to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SourcedTrack {
+    pub account: AccountId,
+    pub track: Track,
+}
+
+/// Names a track of any account.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TrackRef {
+    pub account: AccountId,
+    pub id: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Playlist {
     pub id: String,

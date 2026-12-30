@@ -4,32 +4,31 @@ use rusqlite::OptionalExtension;
 
 use super::library::{TRACK_COLS, track_from};
 use super::{Store, StoreError, Topic};
-use crate::model::{AccountId, Track};
+use crate::model::{AccountId, Track, TrackRef};
 use crate::queue::PlayQueue;
 
 const IDS_PER_QUERY: usize = 500;
 
-/// An account's play queue as saved: track ids only, and where to resume the current song.
+/// The play queue as saved: track refs only, and where to resume the current song.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedQueue {
-    pub queue: PlayQueue<String>,
+    pub queue: PlayQueue<TrackRef>,
     pub position_ms: i64,
 }
 
 impl Store {
     pub async fn save_queue(
         &self,
-        account: AccountId,
-        queue: &PlayQueue<String>,
+        queue: &PlayQueue<TrackRef>,
         position_ms: i64,
     ) -> Result<(), StoreError> {
-        let json = serde_json::to_string(queue).expect("a queue of strings always serializes");
+        let json = serde_json::to_string(queue).expect("a queue of track refs always serializes");
         self.call(move |conn| {
             conn.execute(
-                "INSERT INTO queue_state (account_id, queue_json, position_ms) VALUES (?1, ?2, ?3)
-                 ON CONFLICT (account_id) DO UPDATE SET
+                "INSERT INTO queue_state (id, queue_json, position_ms) VALUES (1, ?1, ?2)
+                 ON CONFLICT (id) DO UPDATE SET
                    queue_json = excluded.queue_json, position_ms = excluded.position_ms",
-                (account, &json, position_ms),
+                (&json, position_ms),
             )
             .map(|_| ())
         })
@@ -38,35 +37,26 @@ impl Store {
         Ok(())
     }
 
-    pub async fn save_queue_position(
-        &self,
-        account: AccountId,
-        position_ms: i64,
-    ) -> Result<(), StoreError> {
+    pub async fn save_queue_position(&self, position_ms: i64) -> Result<(), StoreError> {
         self.call(move |conn| {
-            conn.execute(
-                "UPDATE queue_state SET position_ms = ?1 WHERE account_id = ?2",
-                (position_ms, account),
-            )
-            .map(|_| ())
+            conn.execute("UPDATE queue_state SET position_ms = ?1", [position_ms])
+                .map(|_| ())
         })
         .await
     }
 
-    /// The account's saved queue; `None` when there is none or it can't be read back.
-    pub async fn saved_queue(&self, account: AccountId) -> Result<Option<SavedQueue>, StoreError> {
+    /// The saved queue; `None` when there is none or it can't be read back.
+    pub async fn saved_queue(&self) -> Result<Option<SavedQueue>, StoreError> {
         let row: Option<(String, i64)> = self
-            .call(move |conn| {
-                conn.query_row(
-                    "SELECT queue_json, position_ms FROM queue_state WHERE account_id = ?1",
-                    [account],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
+            .call(|conn| {
+                conn.query_row("SELECT queue_json, position_ms FROM queue_state", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
                 .optional()
             })
             .await?;
         Ok(row.and_then(|(json, position_ms)| {
-            let queue = serde_json::from_str::<PlayQueue<String>>(&json).ok()?;
+            let queue = serde_json::from_str::<PlayQueue<TrackRef>>(&json).ok()?;
             is_consistent(&queue).then_some(SavedQueue { queue, position_ms })
         }))
     }
@@ -134,24 +124,32 @@ mod tests {
         (store, id)
     }
 
-    fn queue() -> PlayQueue<String> {
+    fn r(account: AccountId, id: &str) -> TrackRef {
+        TrackRef {
+            account,
+            id: id.into(),
+        }
+    }
+
+    /// Songs of two accounts, the current one a local song.
+    fn queue(jellyfin: AccountId, local: AccountId) -> PlayQueue<TrackRef> {
         PlayQueue::default()
             .start(
-                vec!["a".into(), "b".into(), "c".into()],
+                vec![r(jellyfin, "a"), r(local, "b"), r(jellyfin, "c")],
                 Some(1),
                 Some("Album".into()),
                 &mut StdRng::seed_from_u64(0),
             )
-            .add(vec!["x".into()])
+            .add(vec![r(local, "x")])
     }
 
-    async fn write_json(store: &Store, account: AccountId, json: &str) {
+    async fn write_json(store: &Store, json: &str) {
         let json = json.to_owned();
         store
             .call(move |c| {
                 c.execute(
-                    "INSERT INTO queue_state (account_id, queue_json, position_ms) VALUES (?1, ?2, 7)",
-                    (account, &json),
+                    "INSERT INTO queue_state (id, queue_json, position_ms) VALUES (1, ?1, 7)",
+                    [&json],
                 )
                 .map(|_| ())
             })
@@ -160,41 +158,61 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_saved_queue_and_its_position_come_back() {
+    async fn a_saved_queue_of_both_sources_and_its_position_come_back() {
         let (store, account) = store_with_account().await;
-        store.save_queue(account, &queue(), 1_000).await.unwrap();
-        store.save_queue_position(account, 2_500).await.unwrap();
+        let local = store.local_account().await.unwrap();
+        store
+            .save_queue(&queue(account, local), 1_000)
+            .await
+            .unwrap();
+        store.save_queue_position(2_500).await.unwrap();
 
-        let saved = store.saved_queue(account).await.unwrap().unwrap();
-        assert_eq!(saved.queue, queue());
+        let saved = store.saved_queue().await.unwrap().unwrap();
+        assert_eq!(saved.queue, queue(account, local));
         assert_eq!(saved.position_ms, 2_500);
     }
 
     #[tokio::test]
-    async fn no_saved_queue_is_none() {
+    async fn saving_again_replaces_the_queue() {
         let (store, account) = store_with_account().await;
-        assert_eq!(store.saved_queue(account).await.unwrap(), None);
+        let local = store.local_account().await.unwrap();
+        store
+            .save_queue(&queue(account, local), 1_000)
+            .await
+            .unwrap();
+        let other = queue(local, local);
+        store.save_queue(&other, 0).await.unwrap();
+
+        let saved = store.saved_queue().await.unwrap().unwrap();
+        assert_eq!((saved.queue, saved.position_ms), (other, 0));
+    }
+
+    #[tokio::test]
+    async fn no_saved_queue_is_none() {
+        let (store, _) = store_with_account().await;
+        store.save_queue_position(2_500).await.unwrap();
+        assert_eq!(store.saved_queue().await.unwrap(), None);
     }
 
     #[tokio::test]
     async fn unreadable_json_is_none() {
-        let (store, account) = store_with_account().await;
-        write_json(&store, account, "{not json").await;
-        assert_eq!(store.saved_queue(account).await.unwrap(), None);
+        let (store, _) = store_with_account().await;
+        write_json(&store, "{not json").await;
+        assert_eq!(store.saved_queue().await.unwrap(), None);
     }
 
     #[tokio::test]
     async fn a_queue_whose_indexes_are_out_of_range_is_none() {
-        let mut bad_position = queue();
+        let mut bad_position = queue(1, 2);
         bad_position.position = 9;
-        let mut bad_order = queue();
+        let mut bad_order = queue(1, 2);
         bad_order.order = vec![0, 1, 7];
-        let mut repeated = queue();
+        let mut repeated = queue(1, 2);
         repeated.order = vec![0, 0, 1];
         for bad in [bad_position, bad_order, repeated] {
-            let (store, account) = store_with_account().await;
-            write_json(&store, account, &serde_json::to_string(&bad).unwrap()).await;
-            assert_eq!(store.saved_queue(account).await.unwrap(), None);
+            let (store, _) = store_with_account().await;
+            write_json(&store, &serde_json::to_string(&bad).unwrap()).await;
+            assert_eq!(store.saved_queue().await.unwrap(), None);
         }
     }
 

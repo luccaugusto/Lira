@@ -5,7 +5,7 @@ use rand::rngs::StdRng;
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::clock::Clock;
-use crate::model::{Account, AccountId, Track};
+use crate::model::{Account, AccountId, Track, TrackRef};
 use crate::playability::{Playability, playable_slice};
 use crate::queue::{PlayQueue, QueueEntry, RepeatMode};
 use crate::report::PlayReporter;
@@ -595,7 +595,7 @@ impl PlaybackCoordinator {
     }
 
     async fn restore(&mut self, account: AccountId) {
-        let saved = match self.store.saved_queue(account).await {
+        let saved = match self.store.saved_queue().await {
             Ok(Some(saved)) => saved,
             Ok(None) => return,
             Err(error) => {
@@ -603,7 +603,13 @@ impl PlaybackCoordinator {
                 return;
             }
         };
-        let mut ids: Vec<String> = saved.queue.flat().iter().map(|e| e.item.clone()).collect();
+        let mut ids: Vec<String> = saved
+            .queue
+            .flat()
+            .iter()
+            .filter(|e| e.item.account == account)
+            .map(|e| e.item.id.clone())
+            .collect();
         ids.sort();
         ids.dedup();
         let tracks: HashMap<String, Track> = match self.store.tracks_by_ids(account, ids).await {
@@ -613,10 +619,17 @@ impl PlaybackCoordinator {
                 return;
             }
         };
-        // Songs deleted from the server since are dropped.
-        let queue = saved.queue.filter_map(|id| tracks.get(id).cloned());
-        let same_song = queue.current().map(|e| e.item.id.as_str())
-            == saved.queue.current().map(|e| e.item.as_str());
+        // Songs deleted since, and songs of other accounts, are dropped.
+        let queue = saved.queue.filter_map(|r| {
+            (r.account == account)
+                .then(|| tracks.get(&r.id).cloned())
+                .flatten()
+        });
+        let same_song = queue.current().map(|e| (account, e.item.id.as_str()))
+            == saved
+                .queue
+                .current()
+                .map(|e| (e.item.account, e.item.id.as_str()));
         let position_ms = if same_song {
             saved.position_ms.max(0) as u64
         } else {
@@ -808,25 +821,26 @@ impl PlaybackCoordinator {
             return;
         };
         self.last_position_save_ms = self.clock.now_ms();
-        let ids = self.queue.filter_map(|t| Some(t.id.clone()));
-        if let Err(error) = self
-            .store
-            .save_queue(account, &ids, self.position_ms as i64)
-            .await
-        {
+        let refs = self.queue.filter_map(|t| {
+            Some(TrackRef {
+                account,
+                id: t.id.clone(),
+            })
+        });
+        if let Err(error) = self.store.save_queue(&refs, self.position_ms as i64).await {
             // A save can race sign-out, which deletes the account it belongs to.
             tracing::warn!(%error, "couldn't save the queue");
         }
     }
 
     async fn save_position(&mut self) {
-        let Some(account) = self.account else {
+        if self.account.is_none() {
             return;
-        };
+        }
         self.last_position_save_ms = self.clock.now_ms();
         if let Err(error) = self
             .store
-            .save_queue_position(account, self.position_ms as i64)
+            .save_queue_position(self.position_ms as i64)
             .await
         {
             tracing::warn!(%error, "couldn't save the position");
@@ -887,7 +901,7 @@ mod tests {
     use crate::clock::FakeClock;
     use crate::history::PlayHistory;
     use crate::history::tests::{FakePlayHistoryServer, add_account, pending_ids};
-    use crate::model::PlayReport;
+    use crate::model::{PlayReport, TrackRef};
     use crate::report::tests::FakePlayReportServer;
     use std::collections::HashSet;
     use std::sync::Mutex;
@@ -1277,16 +1291,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_restore_keeps_only_the_accounts_songs() {
+        let (store, account) = new_store().await;
+        let local = store.local_account().await.unwrap();
+        store.upsert_tracks(local, vec![track("s0")]).await.unwrap();
+        let refs = vec![
+            TrackRef {
+                account: local,
+                id: "s0".into(),
+            },
+            TrackRef {
+                account: account.id,
+                id: "s1".into(),
+            },
+        ];
+        let saved = PlayQueue::<TrackRef>::default().start(
+            refs,
+            Some(1),
+            None,
+            &mut rand::make_rng::<StdRng>(),
+        );
+        store.save_queue(&saved, 9_000).await.unwrap();
+
+        let h = Harness::with(store, account, &[]).await;
+
+        let state = h.state();
+        assert_eq!(state.queue.source.len(), 1);
+        assert_eq!(h.current().as_deref(), Some("s1"));
+        assert_eq!(state.position_ms, 9_000);
+    }
+
+    #[tokio::test]
     async fn a_corrupt_saved_queue_starts_empty() {
         let (store, account) = new_store().await;
-        let mut corrupt = PlayQueue::<String>::default().start(
-            vec!["s0".into(), "s1".into()],
+        let r = |id: &str| TrackRef {
+            account: account.id,
+            id: id.into(),
+        };
+        let mut corrupt = PlayQueue::<TrackRef>::default().start(
+            vec![r("s0"), r("s1")],
             None,
             None,
             &mut rand::make_rng::<StdRng>(),
         );
         corrupt.position = 5;
-        store.save_queue(account.id, &corrupt, 0).await.unwrap();
+        store.save_queue(&corrupt, 0).await.unwrap();
 
         let h = Harness::with(store, account, &[]).await;
 
@@ -1402,8 +1451,14 @@ mod tests {
         })
         .await;
 
-        let saved = store.saved_queue(account.id).await.unwrap().unwrap();
-        assert_eq!(saved.queue.current().map(|e| e.item.as_str()), Some("s1"));
+        let saved = store.saved_queue().await.unwrap().unwrap();
+        assert_eq!(
+            saved.queue.current().map(|e| &e.item),
+            Some(&TrackRef {
+                account: account.id,
+                id: "s1".into()
+            })
+        );
         assert_eq!(saved.position_ms, 0);
     }
 
@@ -1417,14 +1472,7 @@ mod tests {
             position_ms: ms,
             duration_ms: Some(200_000),
         };
-        let saved = || async {
-            store
-                .saved_queue(account.id)
-                .await
-                .unwrap()
-                .unwrap()
-                .position_ms
-        };
+        let saved = || async { store.saved_queue().await.unwrap().unwrap().position_ms };
 
         h.clock.advance(4_000);
         h.send(position(4_000)).await;
@@ -1753,7 +1801,7 @@ mod tests {
         h.account.send_replace(None);
         h.handle.settled().await;
 
-        let saved = store.saved_queue(account.id).await.unwrap().unwrap();
+        let saved = store.saved_queue().await.unwrap().unwrap();
         assert_eq!(saved.position_ms, 3_000);
         assert_eq!(h.take_calls(), [Call::Stop]);
     }
@@ -1788,7 +1836,7 @@ mod tests {
                 },
             ]
         );
-        let saved = store.saved_queue(account.id).await.unwrap().unwrap();
+        let saved = store.saved_queue().await.unwrap().unwrap();
         assert_eq!(saved.position_ms, 7_000);
         assert!(h.state().paused);
 

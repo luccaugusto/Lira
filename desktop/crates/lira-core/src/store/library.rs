@@ -1,7 +1,9 @@
+use std::collections::{BTreeMap, HashMap};
+
 use rusqlite::{Connection, Row, named_params};
 
 use super::{Store, StoreError};
-use crate::model::{AccountId, Album, Artist, Playlist, Track};
+use crate::model::{AccountId, Album, Artist, Playlist, Track, TrackRef};
 
 /// Narrows a list to favourites and/or to what is available offline.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -526,6 +528,30 @@ impl Store {
     }
 }
 
+impl Store {
+    /// The tracks the refs name, of whichever account; refs whose track is gone are left out.
+    pub async fn sourced_tracks(
+        &self,
+        refs: &[TrackRef],
+    ) -> Result<HashMap<TrackRef, Track>, StoreError> {
+        let mut by_account: BTreeMap<AccountId, Vec<String>> = BTreeMap::new();
+        for r in refs {
+            by_account.entry(r.account).or_default().push(r.id.clone());
+        }
+        let mut found = HashMap::with_capacity(refs.len());
+        for (account, ids) in by_account {
+            for track in self.tracks_by_ids(account, ids).await? {
+                let r = TrackRef {
+                    account,
+                    id: track.id.clone(),
+                };
+                found.insert(r, track);
+            }
+        }
+        Ok(found)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -609,7 +635,7 @@ mod tests {
              INSERT INTO album_artists VALUES ({a}, 'al1', 'ar1', 0), ({a}, 'al2', 'ar2', 0);
              INSERT INTO tracks (account_id, id, name, album_id, artist_names, is_favorite) VALUES ({a}, 't1', 'x', 'al1', 'One', 0), ({a}, 't2', 'y', 'al2', 'Two', 0);
              INSERT INTO playlists (account_id, id, name, sort_name) VALUES ({a}, 'p1', 'P1', 'p1'), ({a}, 'p2', 'P2', 'p2');
-             INSERT INTO playlist_items VALUES ({a}, 'p1', 0, 't1'), ({a}, 'p2', 0, 't2');
+             INSERT INTO playlist_items VALUES ({a}, 'p1', 0, 't1', {a}), ({a}, 'p2', 0, 't2', {a});
              INSERT INTO downloads (account_id, track_id, state) VALUES ({a}, 't1', 'done'), ({a}, 't2', 'queued');"
         )).await;
         let dl = ListFilter {
@@ -636,7 +662,7 @@ mod tests {
         sql(&store, format!(
             "INSERT INTO tracks (account_id, id, name, artist_names, is_favorite, duration_ms) VALUES ({a}, 't1', 'x', 'A', 0, 1000), ({a}, 't2', 'y', 'A', 0, 2000);
              INSERT INTO playlists (account_id, id, name, sort_name) VALUES ({a}, 'p', 'P', 'p');
-             INSERT INTO playlist_items VALUES ({a}, 'p', 0, 't2'), ({a}, 'p', 1, 't1'), ({a}, 'p', 2, 't2');"
+             INSERT INTO playlist_items VALUES ({a}, 'p', 0, 't2', {a}), ({a}, 'p', 1, 't1', {a}), ({a}, 'p', 2, 't2', {a});"
         )).await;
         let d = store.playlist_detail(a, "p").await.unwrap().unwrap();
         let ids: Vec<_> = d
@@ -698,7 +724,7 @@ mod tests {
              INSERT INTO album_artists VALUES ({b}, 'al', 'ar', 0);
              INSERT INTO tracks (account_id, id, name, album_id, artist_names, is_favorite) VALUES ({b}, 't', 'x', 'al', 'One', 1);
              INSERT INTO playlists (account_id, id, name, sort_name) VALUES ({b}, 'p', 'P', 'p');
-             INSERT INTO playlist_items VALUES ({b}, 'p', 0, 't');"
+             INSERT INTO playlist_items VALUES ({b}, 'p', 0, 't', {b});"
         )).await;
         assert_eq!(store.count_artists(a, all()).await.unwrap(), 0);
         assert_eq!(store.count_albums(a, all()).await.unwrap(), 0);
@@ -719,5 +745,27 @@ mod tests {
             h.recent_albums.is_empty() && h.favorite_albums.is_empty() && h.playlists.is_empty()
         );
         assert_eq!(store.count_albums(b, all()).await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn sourced_tracks_finds_tracks_of_every_account_and_leaves_out_missing_ones() {
+        let (store, a, _) = setup().await;
+        let local = store.local_account().await.unwrap();
+        let track = crate::store::library_write::tests::track;
+        store.upsert_tracks(a, vec![track("j")]).await.unwrap();
+        store.upsert_tracks(local, vec![track("l")]).await.unwrap();
+        let r = |account, id: &str| TrackRef {
+            account,
+            id: id.into(),
+        };
+
+        let found = store
+            .sourced_tracks(&[r(a, "j"), r(local, "l"), r(a, "gone"), r(local, "j")])
+            .await
+            .unwrap();
+
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[&r(a, "j")], track("j"));
+        assert_eq!(found[&r(local, "l")], track("l"));
     }
 }

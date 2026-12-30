@@ -55,45 +55,135 @@ fn clear_children(
     Ok(())
 }
 
-fn upsert_albums(
-    conn: &mut Connection,
-    account: AccountId,
-    albums: &[(Album, Vec<AlbumCredit>)],
-) -> rusqlite::Result<()> {
-    let tx = conn.transaction()?;
-    {
-        let mut upsert = tx.prepare(
-            "INSERT INTO albums (account_id, id, name, sort_name, artist_name, year, image_tag, is_favorite, date_created)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-             ON CONFLICT (account_id, id) DO UPDATE SET
-               name = excluded.name, sort_name = excluded.sort_name, artist_name = excluded.artist_name,
-               year = excluded.year, image_tag = excluded.image_tag, is_favorite = excluded.is_favorite,
-               date_created = excluded.date_created",
-        )?;
-        let mut clear =
-            tx.prepare("DELETE FROM album_artists WHERE account_id = ?1 AND album_id = ?2")?;
-        let mut credit = tx.prepare(
-            "INSERT INTO album_artists (account_id, album_id, artist_id, position) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (account_id, album_id, artist_id) DO UPDATE SET position = excluded.position",
-        )?;
-        for (a, credits) in albums {
-            upsert.execute((
-                account,
-                &a.id,
-                &a.name,
-                &a.sort_name,
-                &a.artist_name,
-                a.year,
-                &a.image_tag,
-                a.is_favorite,
-                a.date_created,
-            ))?;
-            clear.execute((account, &a.id))?;
-            for c in credits {
-                credit.execute((account, &c.album_id, &c.artist_id, c.position))?;
-            }
+/// Whether an upsert of an existing row keeps its stored favourite flag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum KeepFavorite {
+    No,
+    /// Local favourites live only in SQLite, so a rescan must not reset them.
+    Yes,
+}
+
+impl KeepFavorite {
+    fn assignment(self) -> &'static str {
+        match self {
+            KeepFavorite::No => ", is_favorite = excluded.is_favorite",
+            KeepFavorite::Yes => "",
         }
     }
+}
+
+pub(super) fn upsert_artists_tx(
+    tx: &Transaction,
+    account: AccountId,
+    artists: &[Artist],
+    keep: KeepFavorite,
+) -> rusqlite::Result<()> {
+    let mut stmt = tx.prepare(&format!(
+        "INSERT INTO artists (account_id, id, name, sort_name, image_tag, is_favorite)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (account_id, id) DO UPDATE SET
+           name = excluded.name, sort_name = excluded.sort_name, image_tag = excluded.image_tag{}",
+        keep.assignment()
+    ))?;
+    for a in artists {
+        stmt.execute((
+            account,
+            &a.id,
+            &a.name,
+            &a.sort_name,
+            &a.image_tag,
+            a.is_favorite,
+        ))?;
+    }
+    Ok(())
+}
+
+/// Saves the albums and replaces each one's artist credits.
+pub(super) fn upsert_albums_tx(
+    tx: &Transaction,
+    account: AccountId,
+    albums: &[(Album, Vec<AlbumCredit>)],
+    keep: KeepFavorite,
+) -> rusqlite::Result<()> {
+    let mut upsert = tx.prepare(&format!(
+        "INSERT INTO albums (account_id, id, name, sort_name, artist_name, year, image_tag, is_favorite, date_created)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+         ON CONFLICT (account_id, id) DO UPDATE SET
+           name = excluded.name, sort_name = excluded.sort_name, artist_name = excluded.artist_name,
+           year = excluded.year, image_tag = excluded.image_tag, date_created = excluded.date_created{}",
+        keep.assignment()
+    ))?;
+    let mut clear =
+        tx.prepare("DELETE FROM album_artists WHERE account_id = ?1 AND album_id = ?2")?;
+    let mut credit = tx.prepare(
+        "INSERT INTO album_artists (account_id, album_id, artist_id, position) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (account_id, album_id, artist_id) DO UPDATE SET position = excluded.position",
+    )?;
+    for (a, credits) in albums {
+        upsert.execute((
+            account,
+            &a.id,
+            &a.name,
+            &a.sort_name,
+            &a.artist_name,
+            a.year,
+            &a.image_tag,
+            a.is_favorite,
+            a.date_created,
+        ))?;
+        clear.execute((account, &a.id))?;
+        for c in credits {
+            credit.execute((account, &c.album_id, &c.artist_id, c.position))?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn upsert_tracks_tx(
+    tx: &Transaction,
+    account: AccountId,
+    tracks: &[Track],
+    keep: KeepFavorite,
+) -> rusqlite::Result<()> {
+    let mut stmt = tx.prepare(&format!(
+        "INSERT INTO tracks (account_id, id, name, album_id, album_name, artist_names, disc_number,
+           track_number, duration_ms, image_item_id, image_tag, is_favorite, date_created)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+         ON CONFLICT (account_id, id) DO UPDATE SET
+           name = excluded.name, album_id = excluded.album_id, album_name = excluded.album_name,
+           artist_names = excluded.artist_names, disc_number = excluded.disc_number,
+           track_number = excluded.track_number, duration_ms = excluded.duration_ms,
+           image_item_id = excluded.image_item_id, image_tag = excluded.image_tag,
+           date_created = excluded.date_created{}",
+        keep.assignment()
+    ))?;
+    for t in tracks {
+        stmt.execute((
+            account,
+            &t.id,
+            &t.name,
+            &t.album_id,
+            &t.album_name,
+            &t.artist_names,
+            t.disc_number,
+            t.track_number,
+            t.duration_ms,
+            &t.image_item_id,
+            &t.image_tag,
+            t.is_favorite,
+            t.date_created,
+        ))?;
+    }
+    Ok(())
+}
+
+/// Runs `write` in a transaction of its own.
+fn in_tx(
+    conn: &mut Connection,
+    write: impl FnOnce(&Transaction) -> rusqlite::Result<()>,
+) -> rusqlite::Result<()> {
+    let tx = conn.transaction()?;
+    write(&tx)?;
     tx.commit()
 }
 
@@ -104,27 +194,9 @@ impl Store {
         artists: Vec<Artist>,
     ) -> Result<(), StoreError> {
         self.call(move |conn| {
-            let tx = conn.transaction()?;
-            {
-                let mut stmt = tx.prepare(
-                    "INSERT INTO artists (account_id, id, name, sort_name, image_tag, is_favorite)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                     ON CONFLICT (account_id, id) DO UPDATE SET
-                       name = excluded.name, sort_name = excluded.sort_name,
-                       image_tag = excluded.image_tag, is_favorite = excluded.is_favorite",
-                )?;
-                for a in &artists {
-                    stmt.execute((
-                        account,
-                        &a.id,
-                        &a.name,
-                        &a.sort_name,
-                        &a.image_tag,
-                        a.is_favorite,
-                    ))?;
-                }
-            }
-            tx.commit()
+            in_tx(conn, |tx| {
+                upsert_artists_tx(tx, account, &artists, KeepFavorite::No)
+            })
         })
         .await?;
         self.bump(Topic::Library);
@@ -137,8 +209,12 @@ impl Store {
         account: AccountId,
         albums: Vec<(Album, Vec<AlbumCredit>)>,
     ) -> Result<(), StoreError> {
-        self.call(move |conn| upsert_albums(conn, account, &albums))
-            .await?;
+        self.call(move |conn| {
+            in_tx(conn, |tx| {
+                upsert_albums_tx(tx, account, &albums, KeepFavorite::No)
+            })
+        })
+        .await?;
         self.bump(Topic::Library);
         Ok(())
     }
@@ -149,28 +225,9 @@ impl Store {
         tracks: Vec<Track>,
     ) -> Result<(), StoreError> {
         self.call(move |conn| {
-            let tx = conn.transaction()?;
-            {
-                let mut stmt = tx.prepare(
-                    "INSERT INTO tracks (account_id, id, name, album_id, album_name, artist_names, disc_number,
-                       track_number, duration_ms, image_item_id, image_tag, is_favorite, date_created)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
-                     ON CONFLICT (account_id, id) DO UPDATE SET
-                       name = excluded.name, album_id = excluded.album_id, album_name = excluded.album_name,
-                       artist_names = excluded.artist_names, disc_number = excluded.disc_number,
-                       track_number = excluded.track_number, duration_ms = excluded.duration_ms,
-                       image_item_id = excluded.image_item_id, image_tag = excluded.image_tag,
-                       is_favorite = excluded.is_favorite, date_created = excluded.date_created",
-                )?;
-                for t in &tracks {
-                    stmt.execute((
-                        account, &t.id, &t.name, &t.album_id, &t.album_name, &t.artist_names,
-                        t.disc_number, t.track_number, t.duration_ms, &t.image_item_id,
-                        &t.image_tag, t.is_favorite, t.date_created,
-                    ))?;
-                }
-            }
-            tx.commit()
+            in_tx(conn, |tx| {
+                upsert_tracks_tx(tx, account, &tracks, KeepFavorite::No)
+            })
         })
         .await?;
         self.bump(Topic::Library);
@@ -319,7 +376,8 @@ impl Store {
             )?;
             {
                 let mut stmt = tx.prepare(
-                    "INSERT INTO playlist_items (account_id, playlist_id, position, track_id) VALUES (?1, ?2, ?3, ?4)",
+                    "INSERT INTO playlist_items (account_id, playlist_id, position, track_id, item_account_id)
+                     VALUES (?1, ?2, ?3, ?4, ?1)",
                 )?;
                 for (offset, track_id) in track_ids.iter().enumerate() {
                     stmt.execute((account, &playlist_id, start + offset as i64, track_id))?;
@@ -346,7 +404,8 @@ impl Store {
             )?;
             {
                 let mut stmt = tx.prepare(
-                    "INSERT INTO playlist_items (account_id, playlist_id, position, track_id) VALUES (?1, ?2, ?3, ?4)",
+                    "INSERT INTO playlist_items (account_id, playlist_id, position, track_id, item_account_id)
+                     VALUES (?1, ?2, ?3, ?4, ?1)",
                 )?;
                 for (position, track_id) in track_ids.iter().enumerate() {
                     stmt.execute((account, &playlist_id, position as i64, track_id))?;
@@ -453,6 +512,30 @@ pub(crate) mod tests {
             })
             .await
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn playlist_item_writes_name_the_items_account() {
+        let store = Store::open_in_memory().unwrap();
+        let account = add_account(&store, "u").await;
+        store
+            .append_playlist_items(account, "p1".into(), vec!["a".into()])
+            .await
+            .unwrap();
+        store
+            .replace_playlist_items(account, "p2".into(), vec!["b".into()])
+            .await
+            .unwrap();
+
+        let owners: Vec<Option<AccountId>> = store
+            .call(|c| {
+                c.prepare("SELECT item_account_id FROM playlist_items ORDER BY playlist_id")?
+                    .query_map([], |r| r.get(0))?
+                    .collect()
+            })
+            .await
+            .unwrap();
+        assert_eq!(owners, [Some(account), Some(account)]);
     }
 
     fn items(pairs: &[(i64, &str)]) -> Vec<(i64, String)> {
