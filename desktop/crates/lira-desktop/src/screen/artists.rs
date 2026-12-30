@@ -58,6 +58,7 @@ impl Source for Artists {
 
     fn row<'a>(
         &self,
+        _account: AccountId,
         _index: usize,
         artist: &'a Artist,
         cover: Option<&'a Handle>,

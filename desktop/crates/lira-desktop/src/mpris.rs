@@ -505,7 +505,7 @@ fn metadata(state: &PlaybackState, art: &Art) -> Metadata {
     let Some(entry) = state.current() else {
         return Metadata::new();
     };
-    let track = &entry.item;
+    let track = &entry.item.track;
     let mut metadata = Metadata::new();
     if let Ok(id) = TrackId::try_from(track_object_path(entry.uid)) {
         metadata.set_trackid(Some(id));
@@ -545,6 +545,7 @@ fn url_from_path(path: &std::path::Path) -> Option<String> {
 mod tests {
     use std::path::Path;
 
+    use lira_core::model::SourcedTrack;
     use lira_core::queue::PlayQueue;
 
     use super::*;
@@ -568,7 +569,7 @@ mod tests {
 
     fn state_with(tracks: Vec<Track>) -> PlaybackState {
         PlaybackState {
-            queue: Arc::new(PlayQueue::default().add(tracks)),
+            queue: Arc::new(PlayQueue::default().add(SourcedTrack::all(1, tracks))),
             position_ms: 5_000,
             duration_ms: Some(180_000),
             paused: false,

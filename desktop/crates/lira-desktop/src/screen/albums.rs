@@ -62,6 +62,7 @@ impl Source for Albums {
 
     fn row<'a>(
         &self,
+        _account: AccountId,
         _index: usize,
         album: &'a Album,
         cover: Option<&'a Handle>,

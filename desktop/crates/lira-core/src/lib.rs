@@ -4,6 +4,7 @@ pub mod connectivity;
 pub mod downloads;
 pub mod favorites;
 pub mod history;
+pub mod local;
 pub mod model;
 pub mod platform;
 pub mod playability;

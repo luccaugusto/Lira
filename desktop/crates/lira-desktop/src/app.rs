@@ -523,9 +523,9 @@ impl App {
     fn current_favorite(&self) -> bool {
         self.playback.current().is_some_and(|entry| {
             self.track_favorites
-                .get(&entry.item.id)
+                .get(&entry.item.track.id)
                 .copied()
-                .unwrap_or(entry.item.is_favorite)
+                .unwrap_or(entry.item.track.is_favorite)
         })
     }
 

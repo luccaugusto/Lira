@@ -60,6 +60,7 @@ impl Source for Playlists {
 
     fn row<'a>(
         &self,
+        _account: AccountId,
         _index: usize,
         summary: &'a PlaylistSummary,
         cover: Option<&'a Handle>,

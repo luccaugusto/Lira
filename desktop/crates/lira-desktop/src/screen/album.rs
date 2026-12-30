@@ -5,7 +5,7 @@ use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Element, Fill, Subscription, Task};
 use lira_core::downloads::CollectionKind;
 use lira_core::favorites::FavoriteKind;
-use lira_core::model::{AccountId, Track};
+use lira_core::model::{AccountId, SourcedTrack, Track};
 use lira_core::store::Store;
 use lira_core::store::library::AlbumDetail;
 
@@ -113,7 +113,9 @@ impl AlbumPage {
                 Task::none()
             }
             Message::Play(from) => match &self.load {
-                Load::Loaded(detail) => Task::done(Message::Playback(album_play(detail, from))),
+                Load::Loaded(detail) => {
+                    Task::done(Message::Playback(album_play(self.account, detail, from)))
+                }
                 _ => Task::none(),
             },
             Message::Open(_) | Message::Playback(_) | Message::Edit(_) | Message::Download(_) => {
@@ -176,10 +178,12 @@ impl AlbumPage {
         .spacing(20);
 
         let tracks = column(detail.tracks.iter().enumerate().map(|(index, track)| {
-            song_row(track, states)
+            song_row(self.account, track, states)
                 .number(display_number(track, index))
                 .on_press(Message::Play(PlayFrom::Item(index)))
-                .on_add_to_queue(Message::Playback(Playback::AddToQueue(vec![track.clone()])))
+                .on_add_to_queue(Message::Playback(Playback::AddToQueue(vec![
+                    SourcedTrack::new(self.account, track.clone()),
+                ])))
                 .edits(editable, Message::Edit)
                 .into()
         }));
@@ -201,8 +205,8 @@ impl AlbumPage {
 }
 
 /// The album's songs from `from`, named after the album in "Next from".
-fn album_play(detail: &AlbumDetail, from: PlayFrom) -> Playback {
-    let tracks = detail.tracks.clone();
+fn album_play(account: AccountId, detail: &AlbumDetail, from: PlayFrom) -> Playback {
+    let tracks = SourcedTrack::all(account, detail.tracks.iter().cloned());
     let source = detail.album.name.clone();
     match from {
         PlayFrom::Item(index) => Playback::Play {
@@ -320,17 +324,17 @@ mod tests {
             tracks: vec![test_track("t1", "One"), test_track("t2", "Two")],
         };
         assert_eq!(
-            album_play(&detail, PlayFrom::Item(1)),
+            album_play(1, &detail, PlayFrom::Item(1)),
             Playback::Play {
-                tracks: detail.tracks.clone(),
+                tracks: SourcedTrack::all(1, detail.tracks.clone()),
                 start: Some(1),
                 source: "Album".into(),
             }
         );
         assert_eq!(
-            album_play(&detail, PlayFrom::Shuffle),
+            album_play(1, &detail, PlayFrom::Shuffle),
             Playback::Shuffle {
-                tracks: detail.tracks.clone(),
+                tracks: SourcedTrack::all(1, detail.tracks.clone()),
                 source: "Album".into(),
             }
         );

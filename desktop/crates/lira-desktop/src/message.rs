@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use lira_core::downloads::DownloadedSongs;
 use lira_core::favorites::FavoriteKind;
-use lira_core::model::{Account, Track};
+use lira_core::model::{Account, SourcedTrack, Track};
 use lira_core::playability::Playability;
 use lira_core::playback::{PlaybackHandle, PlaybackState};
 use lira_core::sync::SyncStatus;
@@ -82,15 +82,15 @@ impl Edit {
 pub enum Playback {
     /// Plays `tracks` from `start` (the first song when `None`); "Next from" names them `source`.
     Play {
-        tracks: Vec<Track>,
+        tracks: Vec<SourcedTrack>,
         start: Option<usize>,
         source: String,
     },
     Shuffle {
-        tracks: Vec<Track>,
+        tracks: Vec<SourcedTrack>,
         source: String,
     },
-    AddToQueue(Vec<Track>),
+    AddToQueue(Vec<SourcedTrack>),
     SkipTo(i64),
     TogglePlayPause,
     Next,

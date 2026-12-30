@@ -3,7 +3,7 @@
 use iced::widget::{Space, column, container, row, scrollable, text};
 use iced::{Element, Fill, Subscription, Task};
 use lira_core::favorites::FavoriteKind;
-use lira_core::model::{AccountId, Track};
+use lira_core::model::{AccountId, SourcedTrack, Track};
 use lira_core::store::Store;
 use lira_core::store::library::ArtistDetail;
 
@@ -99,7 +99,9 @@ impl ArtistPage {
                 Task::none()
             }
             Message::Play(index) => match &self.load {
-                Load::Loaded(detail) => Task::done(Message::Playback(artist_play(detail, index))),
+                Load::Loaded(detail) => {
+                    Task::done(Message::Playback(artist_play(self.account, detail, index)))
+                }
                 _ => Task::none(),
             },
             Message::Open(_) | Message::Playback(_) | Message::Edit(_) => Task::none(),
@@ -156,11 +158,11 @@ impl ArtistPage {
                     .push(column(songs.iter().enumerate().map(|(index, track)| {
                         let handle =
                             track_row::cover_key(track).and_then(|key| self.covers.get(&key));
-                        song_row(track, states)
+                        song_row(self.account, track, states)
                             .cover(handle)
                             .on_press(Message::Play(index))
                             .on_add_to_queue(Message::Playback(Playback::AddToQueue(vec![
-                                track.clone(),
+                                SourcedTrack::new(self.account, track.clone()),
                             ])))
                             .edits(editable, Message::Edit)
                             .into()
@@ -180,9 +182,9 @@ fn shown_tracks(detail: &ArtistDetail) -> &[Track] {
 }
 
 /// Every song of the artist, from the tapped one, named after the artist in "Next from".
-fn artist_play(detail: &ArtistDetail, index: usize) -> Playback {
+fn artist_play(account: AccountId, detail: &ArtistDetail, index: usize) -> Playback {
     Playback::Play {
-        tracks: detail.tracks.clone(),
+        tracks: SourcedTrack::all(account, detail.tracks.iter().cloned()),
         start: Some(index),
         source: detail.artist.name.clone(),
     }
@@ -260,7 +262,7 @@ mod tests {
             tracks,
             start,
             source,
-        } = artist_play(&detail, 3)
+        } = artist_play(1, &detail, 3)
         else {
             panic!("expected a play");
         };

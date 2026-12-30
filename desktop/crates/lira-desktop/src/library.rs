@@ -68,9 +68,10 @@ pub trait Source: Clone + Send + Sync + 'static {
         limit: i64,
     ) -> BoxFuture<'static, Result<Vec<Self::Item>, StoreError>>;
     fn cover(&self, item: &Self::Item) -> Option<CoverKey>;
-    /// The row of `item`, the list's item number `index`.
+    /// The row of `item` of `account`, the list's item number `index`.
     fn row<'a>(
         &self,
+        account: AccountId,
         index: usize,
         item: &'a Self::Item,
         cover: Option<&'a Handle>,
@@ -302,7 +303,7 @@ impl<S: Source> LibraryList<S> {
                         .source
                         .cover(item)
                         .and_then(|key| self.covers.get(&key));
-                    self.source.row(index, item, handle, states)
+                    self.source.row(self.account, index, item, handle, states)
                 },
                 Message::Scrolled,
             )

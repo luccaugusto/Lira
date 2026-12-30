@@ -87,7 +87,7 @@ impl PlayerBar {
         favorite: bool,
         editable: bool,
     ) -> Element<'a, Message> {
-        let current = state.current().map(|entry| &entry.item);
+        let current = state.current().map(|entry| &entry.item.track);
         let handle = current_cover(state).and_then(|key| self.covers.get(&key));
 
         let song: Element<'a, Message> = match current {
@@ -210,7 +210,7 @@ impl PlayerBar {
 }
 
 fn current_cover(state: &PlaybackState) -> Option<CoverKey> {
-    let track = &state.current()?.item;
+    let track = &state.current()?.item.track;
     Some(CoverKey::new(
         track.image_item_id.as_deref()?,
         track.image_tag.as_deref()?,
@@ -239,6 +239,7 @@ fn times(position_ms: u64, duration_ms: Option<u64>) -> (String, String) {
 mod tests {
     use std::sync::Arc;
 
+    use lira_core::model::SourcedTrack;
     use lira_core::queue::PlayQueue;
 
     use super::*;
@@ -275,7 +276,9 @@ mod tests {
     #[test]
     fn the_cover_is_the_playing_songs() {
         let state = PlaybackState {
-            queue: Arc::new(PlayQueue::default().add(vec![test_track("t1", "Song")])),
+            queue: Arc::new(
+                PlayQueue::default().add(vec![SourcedTrack::new(1, test_track("t1", "Song"))]),
+            ),
             ..PlaybackState::default()
         };
         assert_eq!(

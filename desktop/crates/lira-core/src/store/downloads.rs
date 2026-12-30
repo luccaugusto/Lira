@@ -725,7 +725,7 @@ mod tests {
                ({a}, 't3', 'Three', 'al2', 'X', NULL, NULL, 0),
                ({a}, 't4', 'Four', NULL, 'Y', 't4', 'tt4', 1);
              INSERT INTO playlists (account_id, id, name, sort_name, image_tag) VALUES ({a}, 'p', 'Mix', 'mix', 'tp');
-             INSERT INTO playlist_items VALUES ({a}, 'p', 0, 't2'), ({a}, 'p', 1, 't3');"
+             INSERT INTO playlist_items VALUES ({a}, 'p', 0, 't2', {a}), ({a}, 'p', 1, 't3', {a});"
         ))
         .await;
     }
@@ -1019,6 +1019,10 @@ mod tests {
 
         assert!(store.collections(a).await.unwrap().is_empty());
         assert!(store.all_downloads(a).await.unwrap().is_empty());
-        assert_eq!(store.account_ids().await.unwrap(), HashSet::from([a]));
+        let local = store.local_account().await.unwrap();
+        assert_eq!(
+            store.account_ids().await.unwrap(),
+            HashSet::from([a, local])
+        );
     }
 }

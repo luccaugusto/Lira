@@ -120,6 +120,41 @@ pub struct Track {
     pub date_created: Option<i64>,
 }
 
+/// A track together with the account it belongs to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SourcedTrack {
+    pub account: AccountId,
+    pub track: Track,
+}
+
+impl SourcedTrack {
+    pub fn new(account: AccountId, track: Track) -> Self {
+        Self { account, track }
+    }
+
+    /// `tracks`, all of `account`.
+    pub fn all(account: AccountId, tracks: impl IntoIterator<Item = Track>) -> Vec<Self> {
+        tracks
+            .into_iter()
+            .map(|track| Self::new(account, track))
+            .collect()
+    }
+
+    pub fn track_ref(&self) -> TrackRef {
+        TrackRef {
+            account: self.account,
+            id: self.track.id.clone(),
+        }
+    }
+}
+
+/// Names a track of any account.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TrackRef {
+    pub account: AccountId,
+    pub id: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Playlist {
     pub id: String,

@@ -107,7 +107,8 @@ struct Outgoing {
 
 /// Tells the server what this device plays, for play counts, "recently played" and the server dashboard.
 /// Reports are sent in order on a task of their own. While offline, start and progress reports are dropped, and a
-/// song played to the end goes to [`PlayHistory`] to be counted later.
+/// song played to the end goes to [`PlayHistory`] to be counted later. Only songs of the signed-in account are
+/// reported.
 pub struct PlayReporter {
     tracker: PlayReportTracker,
     started: Instant,
@@ -156,13 +157,19 @@ impl PlayReporter {
         }
     }
 
+    /// `track` is the playing song and its account, `None` when nothing plays.
     pub fn update(
         &mut self,
-        track_id: Option<&str>,
+        track: Option<(AccountId, &str)>,
         position_ms: i64,
         duration_ms: Option<i64>,
         is_paused: bool,
     ) {
+        let signed_in = self.account.borrow().as_ref().map(|a| a.id);
+        // A song of another account counts as nothing playing, which also stops a play when its account signs out.
+        let track_id = track
+            .filter(|(account, _)| Some(*account) == signed_in)
+            .map(|(_, id)| id);
         let now_ms = self.started.elapsed().as_millis() as i64;
         let reports =
             self.tracker
@@ -417,9 +424,9 @@ pub(crate) mod tests {
     }
 
     /// Starts song "a", pauses it, and plays it to its end.
-    fn play_to_end(reporter: &mut PlayReporter) {
-        reporter.update(Some("a"), 0, Some(SONG_MS), false);
-        reporter.update(Some("a"), 1_000, Some(SONG_MS), true);
+    fn play_to_end(reporter: &mut PlayReporter, account: AccountId) {
+        reporter.update(Some((account, "a")), 0, Some(SONG_MS), false);
+        reporter.update(Some((account, "a")), 1_000, Some(SONG_MS), true);
         reporter.ended(SONG_MS);
     }
 
@@ -427,7 +434,7 @@ pub(crate) mod tests {
     async fn sends_reports_in_order_when_online() {
         let f = Fixture::new().await;
         let mut reporter = f.reporter();
-        play_to_end(&mut reporter);
+        play_to_end(&mut reporter, f.account.id);
         reporter.close().await;
 
         assert_eq!(
@@ -447,7 +454,7 @@ pub(crate) mod tests {
         f.online.send_replace(false);
 
         let mut reporter = f.reporter();
-        play_to_end(&mut reporter);
+        play_to_end(&mut reporter, f.account.id);
         reporter.close().await;
 
         assert_eq!(f.sent(), []);
@@ -460,7 +467,7 @@ pub(crate) mod tests {
         *f.server.failing.lock().unwrap() = true;
 
         let mut reporter = f.reporter();
-        play_to_end(&mut reporter);
+        play_to_end(&mut reporter, f.account.id);
         reporter.close().await;
 
         assert_eq!(pending_ids(&f.store, f.account.id).await, ["a"]);
@@ -473,7 +480,7 @@ pub(crate) mod tests {
         let other = f.store.account(other_id).await.unwrap().unwrap();
 
         let mut reporter = f.reporter();
-        play_to_end(&mut reporter);
+        play_to_end(&mut reporter, f.account.id);
         f.signed_in.send_replace(Some(other));
         reporter.close().await;
 
@@ -490,13 +497,49 @@ pub(crate) mod tests {
         let other = f.store.account(other_id).await.unwrap().unwrap();
 
         let mut reporter = f.reporter();
-        reporter.update(Some("a"), 0, Some(SONG_MS), false);
-        reporter.update(Some("a"), 95_000, Some(SONG_MS), false);
+        reporter.update(Some((f.account.id, "a")), 0, Some(SONG_MS), false);
+        reporter.update(Some((f.account.id, "a")), 95_000, Some(SONG_MS), false);
         f.signed_in.send_replace(Some(other));
         reporter.update(None, 0, None, true);
         reporter.close().await;
 
         assert_eq!(pending_ids(&f.store, f.account.id).await, ["a"]);
         assert!(pending_ids(&f.store, other_id).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_local_song_is_never_reported_nor_kept_for_later() {
+        let f = Fixture::new().await;
+        let local = f.store.local_account().await.unwrap();
+
+        let mut reporter = f.reporter();
+        play_to_end(&mut reporter, local);
+        reporter.close().await;
+        f.online.send_replace(false);
+        let mut reporter = f.reporter();
+        play_to_end(&mut reporter, local);
+        reporter.close().await;
+
+        assert_eq!(f.sent(), []);
+        assert!(pending_ids(&f.store, local).await.is_empty());
+        assert!(pending_ids(&f.store, f.account.id).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn signing_out_stops_the_play_under_the_account_it_started_under() {
+        let f = Fixture::new().await;
+        let mut reporter = f.reporter();
+        reporter.update(Some((f.account.id, "a")), 0, Some(SONG_MS), false);
+        reporter.update(Some((f.account.id, "a")), 95_000, Some(SONG_MS), false);
+        f.signed_in.send_replace(None);
+        reporter.update(Some((f.account.id, "a")), 96_000, Some(SONG_MS), false);
+        reporter.close().await;
+
+        assert!(
+            !f.sent()
+                .iter()
+                .any(|r| matches!(r, PlayReport::Stopped { .. }))
+        );
+        assert_eq!(pending_ids(&f.store, f.account.id).await, ["a"]);
     }
 }

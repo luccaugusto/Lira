@@ -40,6 +40,9 @@ lru = "=0.19.2"
 # statvfs, for the space left for downloads.
 libc = "=0.2.192"
 rand = "=0.10.5"
+lofty = "=0.26.0"
+blake3 = "=1.8.9"
+walkdir = "=3.1.1"
 
 wiremock = "=0.6.5"
 tempfile = "=3.27.0"

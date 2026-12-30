@@ -11,7 +11,7 @@ use std::time::Duration;
 use iced::widget::{button, column, container, row, text, tooltip};
 use iced::{Alignment, Color, Element, Fill, Theme};
 use lira_core::downloads::DownloadedSongs;
-use lira_core::model::Track;
+use lira_core::model::{AccountId, Track};
 use lira_core::playability::Playability;
 
 use crate::covers::CoverKey;
@@ -41,8 +41,8 @@ impl SongStates {
         self.playability.is_offline()
     }
 
-    pub fn is_playable(&self, track_id: &str) -> bool {
-        self.playability.is_playable(track_id)
+    pub fn is_playable(&self, account: AccountId, track_id: &str) -> bool {
+        self.playability.is_playable(account, track_id)
     }
 
     pub fn download_state(&self, track_id: &str) -> Option<DownloadState> {
@@ -50,11 +50,15 @@ impl SongStates {
     }
 }
 
-/// A row for `track`, greyed out and marked as `states` says.
-pub fn song_row<'a, M>(track: &'a Track, states: &SongStates) -> TrackRow<'a, M> {
+/// A row for `track` of `account`, greyed out and marked as `states` says.
+pub fn song_row<'a, M>(
+    account: AccountId,
+    track: &'a Track,
+    states: &SongStates,
+) -> TrackRow<'a, M> {
     track_row(
         track,
-        states.is_playable(&track.id),
+        states.is_playable(account, &track.id),
         states.download_state(&track.id),
     )
 }

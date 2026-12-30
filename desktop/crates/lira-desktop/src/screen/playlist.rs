@@ -6,7 +6,7 @@ use iced::widget::image::Handle;
 use iced::widget::{button, column, row, text};
 use iced::{Element, Subscription, Task};
 use lira_core::downloads::CollectionKind;
-use lira_core::model::AccountId;
+use lira_core::model::{AccountId, SourcedTrack};
 use lira_core::store::library::{PlaylistDetail, PlaylistTrack};
 use lira_core::store::{Store, StoreError};
 
@@ -67,16 +67,17 @@ impl Source for PlaylistTracks {
 
     fn row<'a>(
         &self,
+        account: AccountId,
         index: usize,
         item: &'a PlaylistTrack,
         cover: Option<&'a Handle>,
         states: &SongStates,
     ) -> Element<'a, ListMessage> {
-        song_row(&item.track, states)
+        song_row(account, &item.track, states)
             .cover(cover)
             .on_press(ListMessage::Play(PlayFrom::Item(index)))
             .on_add_to_queue(ListMessage::Playback(Playback::AddToQueue(vec![
-                item.track.clone(),
+                SourcedTrack::new(account, item.track.clone()),
             ])))
             .edits(!states.is_offline(), ListMessage::Edit)
             .into()
@@ -116,17 +117,17 @@ impl Source for PlaylistTracks {
         Some(
             async move {
                 let detail = store.playlist_detail(account, &id).await?;
-                Ok(playlist_play(detail, from))
+                Ok(playlist_play(account, detail, from))
             }
             .boxed(),
         )
     }
 }
 
-fn playlist_play(detail: Option<PlaylistDetail>, from: PlayFrom) -> Playback {
+fn playlist_play(account: AccountId, detail: Option<PlaylistDetail>, from: PlayFrom) -> Playback {
     let (tracks, source) = match detail {
         Some(detail) => (
-            detail.tracks.into_iter().map(|item| item.track).collect(),
+            SourcedTrack::all(account, detail.tracks.into_iter().map(|item| item.track)),
             detail.summary.playlist.name,
         ),
         None => (Vec::new(), String::new()),
@@ -276,8 +277,8 @@ mod tests {
 
         let source = PlaylistTracks { id: "p1".into() };
         let play = |from| source.play(store.clone(), account, from).unwrap();
-        let ids = |tracks: &[lira_core::model::Track]| -> Vec<String> {
-            tracks.iter().map(|t| t.id.clone()).collect()
+        let ids = |tracks: &[SourcedTrack]| -> Vec<String> {
+            tracks.iter().map(|t| t.track.id.clone()).collect()
         };
         match play(PlayFrom::Item(2)).await.unwrap() {
             Playback::Play {
