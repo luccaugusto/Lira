@@ -49,25 +49,34 @@ impl SongStates {
         self.playability.is_local(account)
     }
 
+    /// Whether favourites and playlists of `account`'s songs can change now: always for the
+    /// local account, only online for a Jellyfin one.
+    pub fn can_edit(&self, account: AccountId) -> bool {
+        self.is_local(account) || !self.is_offline()
+    }
+
     pub fn download_state(&self, track_id: &str) -> Option<DownloadState> {
         self.downloads.state(track_id)
     }
 }
 
-/// A row for `track` of `account`, greyed out and marked as `states` says. A local song's row
-/// offers no edits.
+/// A row for `track` of `account`, greyed out and marked as `states` says.
 pub fn song_row<'a, M>(
     account: AccountId,
     track: &'a Track,
     states: &SongStates,
 ) -> TrackRow<'a, M> {
-    let mut row = track_row(
+    let download_state = if states.is_local(account) {
+        None
+    } else {
+        states.download_state(&track.id)
+    };
+    track_row(
+        account,
         track,
         states.is_playable(account, &track.id),
-        states.download_state(&track.id),
-    );
-    row.local = states.is_local(account);
-    row
+        download_state,
+    )
 }
 
 /// The key of a track row's cover, when the track has one.
@@ -92,6 +101,7 @@ enum Leading<'a> {
 }
 
 pub struct TrackRow<'a, M> {
+    account: AccountId,
     track: &'a Track,
     playable: bool,
     download_state: Option<DownloadState>,
@@ -101,16 +111,19 @@ pub struct TrackRow<'a, M> {
     on_add_to_queue: Option<M>,
     heart: Heart<M>,
     on_add_to_playlist: Option<M>,
-    /// A local song: [`TrackRow::edits`] adds nothing.
-    local: bool,
+    on_remove: Option<M>,
+    /// Shows a "Local" badge, in lists that mix local and Jellyfin songs.
+    badge: bool,
 }
 
 pub fn track_row<M>(
+    account: AccountId,
     track: &Track,
     playable: bool,
     download_state: Option<DownloadState>,
 ) -> TrackRow<'_, M> {
     TrackRow {
+        account,
         track,
         playable,
         download_state,
@@ -120,7 +133,8 @@ pub fn track_row<M>(
         on_add_to_queue: None,
         heart: Heart::Mark,
         on_add_to_playlist: None,
-        local: false,
+        on_remove: None,
+        badge: false,
     }
 }
 
@@ -158,12 +172,21 @@ impl<'a, M> TrackRow<'a, M> {
     /// menu, both sending `wrap`ped [`Edit`]s; the heart is disabled and the menu item gone when
     /// not `editable`.
     pub fn edits(mut self, editable: bool, wrap: impl Fn(Edit) -> M) -> Self {
-        if self.local {
-            return self;
-        }
-        let track = self.track;
-        self.heart = Heart::Button(editable.then(|| wrap(Edit::toggle_favorite(track))));
-        self.on_add_to_playlist = editable.then(|| wrap(Edit::add_to_playlist([track])));
+        let (account, track) = (self.account, self.track);
+        self.heart = Heart::Button(editable.then(|| wrap(Edit::toggle_favorite(account, track))));
+        self.on_add_to_playlist = editable.then(|| wrap(Edit::add_to_playlist(account, [track])));
+        self
+    }
+
+    /// Sent by "Remove" in the row's menu, playable or not.
+    pub fn on_remove(mut self, message: M) -> Self {
+        self.on_remove = Some(message);
+        self
+    }
+
+    /// Shows the "Local" badge when `on`.
+    pub fn badge(mut self, on: bool) -> Self {
+        self.badge = on;
         self
     }
 }
@@ -171,6 +194,7 @@ impl<'a, M> TrackRow<'a, M> {
 impl<'a, M: Clone + 'a> From<TrackRow<'a, M>> for Element<'a, M> {
     fn from(track_row: TrackRow<'a, M>) -> Self {
         let TrackRow {
+            account: _,
             track,
             playable,
             download_state,
@@ -180,7 +204,8 @@ impl<'a, M: Clone + 'a> From<TrackRow<'a, M>> for Element<'a, M> {
             on_add_to_queue,
             heart,
             on_add_to_playlist,
-            local: _,
+            on_remove,
+            badge,
         } = track_row;
         let alpha = if playable { 1.0 } else { DISABLED_ALPHA };
         let faded = move |base: fn(&Theme) -> Color| {
@@ -216,6 +241,9 @@ impl<'a, M: Clone + 'a> From<TrackRow<'a, M>> for Element<'a, M> {
         };
 
         let mut trailing = row![].spacing(8).align_y(Alignment::Center);
+        if badge {
+            trailing = trailing.push(local_badge(alpha));
+        }
         if let Some(state) = download_state {
             let (mark, color): (&str, fn(&Theme) -> Color) = match state {
                 DownloadState::Queued | DownloadState::Downloading => ("…", muted),
@@ -267,6 +295,7 @@ impl<'a, M: Clone + 'a> From<TrackRow<'a, M>> for Element<'a, M> {
             .map(|add| ("Add to queue", add))
             .into_iter()
             .chain(on_add_to_playlist.map(|add| ("Add to playlist", add)))
+            .chain(on_remove.map(|remove| ("Remove", remove)))
             .collect();
         if items.is_empty() {
             row.into()
@@ -274,6 +303,44 @@ impl<'a, M: Clone + 'a> From<TrackRow<'a, M>> for Element<'a, M> {
             context_menu::context_menu(row, menu(items))
         }
     }
+}
+
+/// A row for a song that is no longer in the library, with "Remove" in its menu.
+pub fn unavailable_row<'a, M: Clone + 'a>(on_remove: M) -> Element<'a, M> {
+    let muted = |theme: &Theme| text::Style {
+        color: Some(theme.palette().text.scale_alpha(DISABLED_ALPHA)),
+    };
+    let content = row![
+        cover(None, COVER, DISABLED_ALPHA),
+        text("Unavailable song").style(muted).width(Fill),
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center);
+    let row = button(content)
+        .width(Fill)
+        .height(HEIGHT)
+        .padding([0, 12])
+        .style(button::text);
+    context_menu::context_menu(row, menu([("Remove", on_remove)]))
+}
+
+/// The "Local" mark on rows of lists that mix local and Jellyfin items.
+pub fn local_badge<'a, M: 'a>(alpha: f32) -> Element<'a, M> {
+    container(
+        text("Local")
+            .size(11)
+            .style(move |theme: &Theme| text::Style {
+                color: Some(theme.palette().text.scale_alpha(0.7 * alpha)),
+            }),
+    )
+    .padding([1, 6])
+    .style(|theme: &Theme| container::Style {
+        border: iced::border::rounded(4)
+            .width(1)
+            .color(theme.palette().text.scale_alpha(0.3)),
+        ..container::Style::default()
+    })
+    .into()
 }
 
 fn menu<'a, M: Clone + 'a>(items: impl IntoIterator<Item = (&'a str, M)>) -> Element<'a, M> {
@@ -359,19 +426,28 @@ mod tests {
     }
 
     #[test]
-    fn a_local_songs_row_offers_no_edits() {
+    fn a_local_songs_edits_work_offline_and_name_its_account() {
         let states = SongStates {
-            playability: Playability::new(true, Some(1), 2, []),
+            playability: Playability::new(false, Some(1), 2, []),
             ..SongStates::default()
         };
         let song = track(None, None);
 
-        let local = song_row::<Edit>(2, &song, &states).edits(true, |edit| edit);
-        assert!(matches!(local.heart, Heart::Mark));
-        assert!(local.on_add_to_playlist.is_none());
+        let local = song_row::<Edit>(2, &song, &states).edits(states.can_edit(2), |edit| edit);
+        assert!(matches!(
+            local.heart,
+            Heart::Button(Some(Edit::Favorite { account: 2, .. }))
+        ));
+        assert_eq!(
+            local.on_add_to_playlist,
+            Some(Edit::AddToPlaylist(vec![lira_core::model::TrackRef {
+                account: 2,
+                id: "t1".into()
+            }]))
+        );
 
-        let jellyfin = song_row::<Edit>(1, &song, &states).edits(true, |edit| edit);
-        assert!(matches!(jellyfin.heart, Heart::Button(Some(_))));
-        assert!(jellyfin.on_add_to_playlist.is_some());
+        let jellyfin = song_row::<Edit>(1, &song, &states).edits(states.can_edit(1), |edit| edit);
+        assert!(matches!(jellyfin.heart, Heart::Button(None)));
+        assert!(jellyfin.on_add_to_playlist.is_none());
     }
 }

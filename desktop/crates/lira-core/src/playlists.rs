@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::model::{AccountId, Playlist};
+use crate::model::{AccountId, Playlist, SourcedTrack, TrackRef};
 use crate::server::{PlaylistServer, ServerError};
 use crate::store::{Store, StoreError};
 
@@ -70,6 +70,90 @@ impl PlaylistEditor {
             .await?;
         Ok(())
     }
+}
+
+/// Playlists kept only on this device, owned by the local account. Their items may be songs of any account.
+#[derive(Clone)]
+pub struct LocalPlaylists {
+    store: Store,
+}
+
+impl LocalPlaylists {
+    pub fn new(store: Store) -> Self {
+        Self { store }
+    }
+
+    /// Returns the new playlist's id.
+    pub async fn create(&self, name: &str, items: &[TrackRef]) -> Result<String, StoreError> {
+        let local = self.store.local_account().await?;
+        let id = new_id();
+        self.store
+            .create_local_playlist(local, id.clone(), name.to_owned(), items.to_vec())
+            .await?;
+        Ok(id)
+    }
+
+    pub async fn add(&self, playlist_id: &str, items: &[TrackRef]) -> Result<(), StoreError> {
+        let local = self.store.local_account().await?;
+        self.store
+            .append_local_playlist_items(local, playlist_id.to_owned(), items.to_vec())
+            .await
+    }
+
+    pub async fn remove(&self, playlist_id: &str, position: i32) -> Result<(), StoreError> {
+        let local = self.store.local_account().await?;
+        self.store
+            .remove_local_playlist_item(local, playlist_id.to_owned(), position)
+            .await
+    }
+
+    pub async fn rename(&self, playlist_id: &str, name: &str) -> Result<(), StoreError> {
+        let local = self.store.local_account().await?;
+        self.store
+            .rename_local_playlist(local, playlist_id.to_owned(), name.to_owned())
+            .await
+    }
+
+    pub async fn delete(&self, playlist_id: &str) -> Result<(), StoreError> {
+        let local = self.store.local_account().await?;
+        self.store
+            .delete_local_playlist(local, playlist_id.to_owned())
+            .await
+    }
+
+    /// Makes a local copy, "<name> (local)", of `from`'s playlist with `extra` appended; the source is unchanged.
+    /// Returns the copy's id.
+    pub async fn copy_with(
+        &self,
+        from: AccountId,
+        playlist_id: &str,
+        extra: &[TrackRef],
+    ) -> Result<String, StoreError> {
+        let local = self.store.local_account().await?;
+        let id = new_id();
+        self.store
+            .copy_to_local_playlist(
+                from,
+                playlist_id.to_owned(),
+                local,
+                id.clone(),
+                extra.to_vec(),
+            )
+            .await?;
+        Ok(id)
+    }
+
+    /// One entry per position; `None` where the item's song is no longer in the library.
+    pub async fn items(&self, playlist_id: &str) -> Result<Vec<Option<SourcedTrack>>, StoreError> {
+        let local = self.store.local_account().await?;
+        self.store
+            .local_playlist_items(local, playlist_id.to_owned())
+            .await
+    }
+}
+
+fn new_id() -> String {
+    format!("local-{}", uuid::Uuid::new_v4())
 }
 
 #[cfg(test)]
@@ -169,11 +253,17 @@ mod tests {
         );
         let stored = f
             .store
-            .playlists(f.account, false, 0, 10)
+            .playlists_of_both(
+                Some(f.account),
+                f.store.local_account().await.unwrap(),
+                false,
+                0,
+                10,
+            )
             .await
             .unwrap()
             .into_iter()
-            .map(|summary| summary.playlist)
+            .map(|(_, summary)| summary.playlist)
             .collect::<Vec<_>>();
         assert_eq!(
             stored,
@@ -276,5 +366,274 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error.to_string(), "The server answered with HTTP 500.");
+    }
+
+    mod local {
+        use super::*;
+        use crate::model::Track;
+        use crate::store::Topic;
+        use crate::store::library_write::tests::track;
+
+        struct Fixture {
+            store: Store,
+            jellyfin: AccountId,
+            local: AccountId,
+            playlists: LocalPlaylists,
+        }
+
+        impl Fixture {
+            async fn new() -> Self {
+                let store = Store::open_in_memory().unwrap();
+                let jellyfin = add_account(&store, "user").await;
+                let local = store.local_account().await.unwrap();
+                store
+                    .upsert_tracks(jellyfin, vec![track("j1"), track("j2")])
+                    .await
+                    .unwrap();
+                store
+                    .upsert_tracks(local, vec![track("l1"), track("l2")])
+                    .await
+                    .unwrap();
+                Self {
+                    playlists: LocalPlaylists::new(store.clone()),
+                    store,
+                    jellyfin,
+                    local,
+                }
+            }
+
+            fn j(&self, id: &str) -> TrackRef {
+                TrackRef {
+                    account: self.jellyfin,
+                    id: id.into(),
+                }
+            }
+
+            fn l(&self, id: &str) -> TrackRef {
+                TrackRef {
+                    account: self.local,
+                    id: id.into(),
+                }
+            }
+
+            fn sourced(&self, r: TrackRef) -> Option<SourcedTrack> {
+                Some(SourcedTrack {
+                    track: track(&r.id),
+                    account: r.account,
+                })
+            }
+
+            async fn item_ids(&self, playlist_id: &str) -> Vec<Option<String>> {
+                self.playlists
+                    .items(playlist_id)
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .map(|item| item.map(|s| s.track.id))
+                    .collect()
+            }
+        }
+
+        #[tokio::test]
+        async fn create_keeps_songs_of_both_sources_in_order() {
+            let f = Fixture::new().await;
+            let changes = f.store.changes(Topic::Library);
+            let before = *changes.borrow();
+
+            let id = f
+                .playlists
+                .create("Mix", &[f.l("l1"), f.j("j1"), f.l("l2")])
+                .await
+                .unwrap();
+
+            assert!(id.starts_with("local-"));
+            assert_eq!(
+                f.playlists.items(&id).await.unwrap(),
+                [
+                    f.sourced(f.l("l1")),
+                    f.sourced(f.j("j1")),
+                    f.sourced(f.l("l2"))
+                ]
+            );
+            assert!(*changes.borrow() > before);
+            let listed = f
+                .store
+                .playlists_of_both(None, f.local, false, 0, 10)
+                .await
+                .unwrap();
+            assert_eq!(listed[0].1.playlist.name, "Mix");
+            assert_eq!(listed[0].1.track_count, 3);
+        }
+
+        #[tokio::test]
+        async fn an_item_whose_song_is_gone_reads_as_none() {
+            let f = Fixture::new().await;
+            let id = f
+                .playlists
+                .create("Mix", &[f.j("j1"), f.l("l1")])
+                .await
+                .unwrap();
+
+            f.store
+                .delete_library_items(f.jellyfin, LibraryKind::Tracks, vec!["j1".into()])
+                .await
+                .unwrap();
+
+            assert_eq!(f.item_ids(&id).await, [None, Some("l1".into())]);
+        }
+
+        #[tokio::test]
+        async fn deleting_the_jellyfin_account_keeps_its_items_as_missing() {
+            let f = Fixture::new().await;
+            let id = f
+                .playlists
+                .create("Mix", &[f.j("j1"), f.l("l1")])
+                .await
+                .unwrap();
+
+            let jellyfin = f.jellyfin;
+            f.store
+                .call(move |c| c.execute("DELETE FROM accounts WHERE id = ?1", [jellyfin]))
+                .await
+                .unwrap();
+
+            assert_eq!(f.item_ids(&id).await, [None, Some("l1".into())]);
+        }
+
+        #[tokio::test]
+        async fn add_appends_and_remove_closes_the_gap() {
+            let f = Fixture::new().await;
+            let id = f.playlists.create("Mix", &[f.l("l1")]).await.unwrap();
+            f.playlists
+                .add(&id, &[f.j("j1"), f.l("l2"), f.j("j2")])
+                .await
+                .unwrap();
+
+            f.playlists.remove(&id, 1).await.unwrap();
+
+            assert_eq!(
+                playlist_items(&f.store, f.local, &id).await,
+                items(&[(0, "l1"), (1, "l2"), (2, "j2")])
+            );
+            assert_eq!(
+                f.playlists.items(&id).await.unwrap()[2],
+                f.sourced(f.j("j2"))
+            );
+        }
+
+        #[tokio::test]
+        async fn rename_and_delete() {
+            let f = Fixture::new().await;
+            let id = f.playlists.create("Old", &[f.l("l1")]).await.unwrap();
+
+            f.playlists.rename(&id, "New").await.unwrap();
+            let listed = f
+                .store
+                .playlists_of_both(None, f.local, false, 0, 10)
+                .await
+                .unwrap();
+            assert_eq!(
+                (
+                    listed[0].1.playlist.name.as_str(),
+                    listed[0].1.playlist.sort_name.as_str()
+                ),
+                ("New", "New")
+            );
+
+            f.playlists.delete(&id).await.unwrap();
+            assert!(
+                f.store
+                    .playlists_of_both(None, f.local, false, 0, 10)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            assert!(playlist_items(&f.store, f.local, &id).await.is_empty());
+        }
+
+        #[tokio::test]
+        async fn copy_with_keeps_the_source_order_and_appends_the_extra_songs() {
+            let f = Fixture::new().await;
+            f.store
+                .upsert_playlists(
+                    f.jellyfin,
+                    vec![Playlist {
+                        id: "p1".into(),
+                        name: "Road trip".into(),
+                        sort_name: "Road trip".into(),
+                        image_tag: None,
+                    }],
+                )
+                .await
+                .unwrap();
+            f.store
+                .replace_playlist_items(f.jellyfin, "p1".into(), ids(&["j2", "j1"]))
+                .await
+                .unwrap();
+
+            let id = f
+                .playlists
+                .copy_with(f.jellyfin, "p1", &[f.l("l1")])
+                .await
+                .unwrap();
+
+            assert_eq!(
+                f.playlists.items(&id).await.unwrap(),
+                [
+                    f.sourced(f.j("j2")),
+                    f.sourced(f.j("j1")),
+                    f.sourced(f.l("l1"))
+                ]
+            );
+            let listed = f
+                .store
+                .playlists_of_both(None, f.local, false, 0, 10)
+                .await
+                .unwrap();
+            assert_eq!(listed[0].1.playlist.name, "Road trip (local)");
+            assert_eq!(
+                playlist_items(&f.store, f.jellyfin, "p1").await,
+                items(&[(0, "j2"), (1, "j1")])
+            );
+        }
+
+        #[tokio::test]
+        async fn copying_a_missing_playlist_fails_and_creates_nothing() {
+            let f = Fixture::new().await;
+
+            assert!(
+                f.playlists
+                    .copy_with(f.jellyfin, "none", &[])
+                    .await
+                    .is_err()
+            );
+            assert!(
+                f.store
+                    .playlists_of_both(None, f.local, false, 0, 10)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+
+        #[tokio::test]
+        async fn a_jellyfin_playlist_reads_its_songs_from_its_own_account() {
+            let f = Fixture::new().await;
+            f.store
+                .replace_playlist_items(f.jellyfin, "p1".into(), ids(&["j1"]))
+                .await
+                .unwrap();
+
+            let tracks: Vec<Track> = f
+                .store
+                .playlist_tracks(f.jellyfin, "p1", 0, -1)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|t| t.track)
+                .collect();
+
+            assert_eq!(tracks, [track("j1")]);
+        }
     }
 }

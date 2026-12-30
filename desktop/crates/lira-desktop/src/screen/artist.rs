@@ -126,7 +126,7 @@ impl ArtistPage {
             Load::Loaded(detail) => detail,
         };
         let artist = &detail.artist;
-        let editable = !states.is_offline();
+        let editable = states.can_edit(self.account);
         let handle = header_cover(detail).and_then(|key| self.covers.get(&key));
         let mut facts = column![
             text(&artist.name).size(28),
@@ -136,7 +136,7 @@ impl ArtistPage {
         if !states.is_local(self.account) {
             facts = facts.push(favorite_button(
                 artist.is_favorite,
-                editable.then(|| Message::Edit(artist_favorite(detail))),
+                editable.then(|| Message::Edit(artist_favorite(self.account, detail))),
             ));
         }
         let header = row![cover(handle, COVER, 1.0), facts].spacing(20);
@@ -196,8 +196,9 @@ fn artist_play(account: AccountId, detail: &ArtistDetail, index: usize) -> Playb
 }
 
 /// Turns the artist's favourite mark over.
-fn artist_favorite(detail: &ArtistDetail) -> Edit {
+fn artist_favorite(account: AccountId, detail: &ArtistDetail) -> Edit {
     Edit::Favorite {
+        account,
         kind: FavoriteKind::Artist,
         id: detail.artist.id.clone(),
         on: !detail.artist.is_favorite,
@@ -279,8 +280,9 @@ mod tests {
     #[test]
     fn the_heart_turns_the_artists_mark_over() {
         assert_eq!(
-            artist_favorite(&detail(0)),
+            artist_favorite(1, &detail(0)),
             Edit::Favorite {
+                account: 1,
                 kind: FavoriteKind::Artist,
                 id: "r1".into(),
                 on: true,

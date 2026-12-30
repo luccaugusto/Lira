@@ -1,5 +1,7 @@
 //! Where the user is: a stack of pages with the section's list at the bottom.
 
+use lira_core::model::AccountId;
+
 /// A page that opens from a row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Page {
@@ -10,6 +12,23 @@ pub enum Page {
         id: String,
         name: String,
     },
+    /// The page of `account`, from a row of a list that mixes accounts; any other page shows
+    /// the account of the entry it opens from.
+    Of(AccountId, Box<Page>),
+}
+
+impl Page {
+    pub fn of(account: AccountId, page: Page) -> Self {
+        Page::Of(account, Box::new(page))
+    }
+
+    /// The page to open and its account, `opener` unless the page names one.
+    pub fn resolve(self, opener: AccountId) -> (Page, AccountId) {
+        match self {
+            Page::Of(account, page) => page.resolve(account),
+            page => (page, opener),
+        }
+    }
 }
 
 /// A stack that always holds its root.
@@ -69,6 +88,13 @@ impl<T> Navigation<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_of_an_account_opens_with_it() {
+        let album = Page::Album("a1".into());
+        assert_eq!(album.clone().resolve(1), (album.clone(), 1));
+        assert_eq!(Page::of(2, album.clone()).resolve(1), (album, 2));
+    }
 
     #[test]
     fn back_stops_at_the_root() {

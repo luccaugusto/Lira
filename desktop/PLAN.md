@@ -4,7 +4,7 @@
 
 A native Linux desktop client for Jellyfin music, written in Rust, with the Android app's behaviour where it matters: the Spotify-style queue, offline-first library, reliable downloads, offline mode, play reporting, favourites and playlist editing, plus gapless playback and ReplayGain. Lightweight: one native binary, no web view, no JVM. Feature parity with Android is not a goal; the two apps share behaviour rules (from `../PLAN.md`), not code.
 
-Later, not in this plan: playing local music files beside Jellyfin. The design keeps a seam for it (see "Local library later").
+Later, not in this plan: playing local music files beside Jellyfin (see "Local library").
 
 ## Source
 
@@ -63,12 +63,9 @@ Dependency direction: `lira-desktop → lira-jellyfin → lira-core`. `lira-core
 - Downloads run while the app is open; no background service.
 - Queue reordering uses Move up / Move down / Remove buttons and keyboard shortcuts in v1. Dragging is a follow-up.
 
-### Local library later
+### Local library
 
-- `accounts.kind` is `'jellyfin'` or `'local'` from the start; every library row is keyed by `account_id`, not by server and user.
-- Playback resolves a song through `Locator::locate(&Track) -> Option<Location>`, and `Location` is already either a stream or a file path. A local account only needs its own locator and a folder scanner that writes through the existing `Store` upserts.
-- The queue is saved per account as track ids; a queue that mixes sources would need `PlayQueue<(AccountId, String)>` and a global `queue_state`, which is a later migration.
-- Nothing else is built for local files in v1.
+Local files are designed in `docs/designs/2026-12-29-local-files.md` and planned in `docs/plans/2026-12-29-local-files.md`.
 
 ## Contracts
 

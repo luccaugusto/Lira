@@ -20,7 +20,7 @@ pub enum Content {
     Albums(albums::Screen),
     Artists(artists::Screen),
     Songs(songs::Screen),
-    Playlists(playlists::Screen),
+    Playlists(playlists::PlaylistsScreen),
     Favourites(favourites::Favourites),
     Search(search::Search),
     Album(album::AlbumPage),
@@ -57,16 +57,21 @@ impl Message {
             | Message::Albums(List::Open(page))
             | Message::Artists(List::Open(page))
             | Message::Songs(List::Open(page))
-            | Message::Playlists(List::Open(page))
             | Message::Search(search::Message::Open(page))
             | Message::Album(album::Message::Open(page))
             | Message::Artist(artist::Message::Open(page))
             | Message::Playlist(playlist::Message::List(List::Open(page)))
             | Message::Downloads(downloads::Message::Open(page)) => Some(page),
             Message::Favourites(message) => message.opened(),
+            Message::Playlists(message) => message.opened(),
             Message::Local(message) => message.opened(),
             _ => None,
         }
+    }
+
+    /// Whether the entry asked to be closed, as a deleted playlist's page does.
+    pub fn closes(&self) -> bool {
+        matches!(self, Message::Playlist(playlist::Message::Deleted(Ok(()))))
     }
 
     /// The change to what plays a screen asked for; the app makes it instead of routing the
@@ -104,7 +109,9 @@ impl Message {
 
 impl Content {
     /// `key` names this content among the others of the account, for its subscriptions.
-    pub fn section(section: Section, account: AccountId, key: u64) -> Self {
+    /// Playlists and Favourites also list the `local` account's.
+    pub fn section(section: Section, account: AccountId, local: AccountId, key: u64) -> Self {
+        let signed_in = (account != local).then_some(account);
         match section {
             Section::Home => Content::Home(home::Home::new(account, key)),
             Section::Albums => {
@@ -116,19 +123,19 @@ impl Content {
             Section::Songs => {
                 Content::Songs(LibraryList::new(songs::Songs::default(), account, key))
             }
-            Section::Playlists => Content::Playlists(LibraryList::new(
-                playlists::Playlists::default(),
-                account,
-                key,
-            )),
-            Section::Favourites => Content::Favourites(favourites::Favourites::new(account, key)),
+            Section::Playlists => {
+                Content::Playlists(playlists::PlaylistsScreen::new(signed_in, local, key))
+            }
+            Section::Favourites => {
+                Content::Favourites(favourites::Favourites::new(signed_in, local, key))
+            }
             Section::Downloads => Content::Downloads(downloads::DownloadsScreen::new(account, key)),
             Section::Local => Content::Local(local::LocalScreen::new(account, key)),
             Section::Account => Content::Account,
         }
     }
 
-    /// `local` says `account` is the local one.
+    /// `local` says `account` is the local one. A [`Page::Of`] must be resolved first.
     pub fn page(page: Page, account: AccountId, local: bool, key: u64) -> Self {
         match page {
             Page::Album(id) => {
@@ -140,8 +147,10 @@ impl Content {
                 Content::Artist(if local { page.local_covers() } else { page })
             }
             Page::Playlist { id, name } => {
-                Content::Playlist(playlist::PlaylistPage::new(id, name, account, key))
+                Content::Playlist(playlist::PlaylistPage::new(id, name, account, local, key))
             }
+            // The shell resolves the page's account before opening it.
+            Page::Of(_, page) => Content::page(*page, account, local, key),
         }
     }
 

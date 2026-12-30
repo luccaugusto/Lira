@@ -122,8 +122,10 @@ impl PlayerBar {
             .spacing(12)
             .align_y(Alignment::Center)
             .width(Fill);
-        if let Some(track) = current {
+        if let Some(entry) = state.current() {
+            let track = &entry.item.track;
             let toggle = Edit::Favorite {
+                account: entry.item.account,
                 kind: FavoriteKind::Track,
                 id: track.id.clone(),
                 on: !favorite,

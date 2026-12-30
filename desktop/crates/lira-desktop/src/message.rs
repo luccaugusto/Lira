@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use lira_core::downloads::DownloadedSongs;
 use lira_core::favorites::FavoriteKind;
-use lira_core::model::{Account, SourcedTrack, Track};
+use lira_core::model::{Account, AccountId, SourcedTrack, Track, TrackRef};
 use lira_core::playability::Playability;
 use lira_core::playback::{PlaybackHandle, PlaybackState};
 use lira_core::sync::SyncStatus;
@@ -45,8 +45,9 @@ pub enum Message {
     DownloadsChanged(Arc<DownloadedSongs>),
     Player(player_bar::Message),
     Queue(queue_panel::Message),
-    /// The server's answer to [`Edit::Favorite`]; the error is in words for the user.
+    /// The answer to [`Edit::Favorite`]; the error is in words for the user.
     FavoriteSet {
+        account: AccountId,
         kind: FavoriteKind,
         id: String,
         on: bool,
@@ -55,31 +56,45 @@ pub enum Message {
     Picker(playlist_picker::Message),
 }
 
-/// A change to the library on the server, asked for by a screen, the player bar or the queue
-/// panel. The app makes it; views offer none while offline.
+/// A change to the library, asked for by a screen, the player bar or the queue panel. The app
+/// makes it: on the server for the Jellyfin account, which views offer only while online, and
+/// on the device alone for the local account.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Edit {
     Favorite {
+        account: AccountId,
         kind: FavoriteKind,
         id: String,
         on: bool,
     },
     /// Opens the playlist picker for these songs.
-    AddToPlaylist(Vec<String>),
+    AddToPlaylist(Vec<TrackRef>),
 }
 
 impl Edit {
     /// Turns the song's favourite mark over.
-    pub fn toggle_favorite(track: &Track) -> Self {
+    pub fn toggle_favorite(account: AccountId, track: &Track) -> Self {
         Edit::Favorite {
+            account,
             kind: FavoriteKind::Track,
             id: track.id.clone(),
             on: !track.is_favorite,
         }
     }
 
-    pub fn add_to_playlist<'a>(tracks: impl IntoIterator<Item = &'a Track>) -> Self {
-        Edit::AddToPlaylist(tracks.into_iter().map(|track| track.id.clone()).collect())
+    pub fn add_to_playlist<'a>(
+        account: AccountId,
+        tracks: impl IntoIterator<Item = &'a Track>,
+    ) -> Self {
+        Edit::AddToPlaylist(
+            tracks
+                .into_iter()
+                .map(|track| TrackRef {
+                    account,
+                    id: track.id.clone(),
+                })
+                .collect(),
+        )
     }
 }
 

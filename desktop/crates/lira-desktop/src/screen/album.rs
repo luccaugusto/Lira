@@ -153,7 +153,7 @@ impl AlbumPage {
         if let Some(year) = album.year {
             facts = format!("{year} · {facts}");
         }
-        let editable = !states.is_offline();
+        let editable = states.can_edit(self.account);
         let mut actions = row![
             button(text("Play")).on_press(Message::Play(PlayFrom::Start)),
             button(text("Shuffle"))
@@ -161,22 +161,24 @@ impl AlbumPage {
                 .on_press(Message::Play(PlayFrom::Shuffle)),
         ]
         .spacing(8);
-        // A local album is neither a server favourite, in a server playlist, nor downloaded.
-        if !states.is_local(self.account) {
-            actions = actions
-                .push(favorite_button(
-                    album.is_favorite,
-                    editable.then(|| Message::Edit(album_favorite(detail))),
-                ))
-                .push(
-                    button(text("Add to playlist"))
-                        .style(button::secondary)
-                        .on_press_maybe(
-                            (editable && !detail.tracks.is_empty())
-                                .then(|| Message::Edit(Edit::add_to_playlist(&detail.tracks))),
-                        ),
-                )
-                .push(self.download.view().map(Message::Download));
+        // A local album is neither a favourite nor downloaded.
+        let local = states.is_local(self.account);
+        if !local {
+            actions = actions.push(favorite_button(
+                album.is_favorite,
+                editable.then(|| Message::Edit(album_favorite(self.account, detail))),
+            ));
+        }
+        actions =
+            actions.push(
+                button(text("Add to playlist"))
+                    .style(button::secondary)
+                    .on_press_maybe((editable && !detail.tracks.is_empty()).then(|| {
+                        Message::Edit(Edit::add_to_playlist(self.account, &detail.tracks))
+                    })),
+            );
+        if !local {
+            actions = actions.push(self.download.view().map(Message::Download));
         }
         let header = row![
             cover(handle, COVER, 1.0),
@@ -241,8 +243,9 @@ fn album_play(account: AccountId, detail: &AlbumDetail, from: PlayFrom) -> Playb
 }
 
 /// Turns the album's favourite mark over.
-fn album_favorite(detail: &AlbumDetail) -> Edit {
+fn album_favorite(account: AccountId, detail: &AlbumDetail) -> Edit {
     Edit::Favorite {
+        account,
         kind: FavoriteKind::Album,
         id: detail.album.id.clone(),
         on: !detail.album.is_favorite,
@@ -324,8 +327,9 @@ mod tests {
         };
         detail.album.is_favorite = true;
         assert_eq!(
-            album_favorite(&detail),
+            album_favorite(1, &detail),
             Edit::Favorite {
+                account: 1,
                 kind: FavoriteKind::Album,
                 id: "a1".into(),
                 on: false,
