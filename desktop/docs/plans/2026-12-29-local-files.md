@@ -130,18 +130,18 @@ Do not touch `crates/lira-jellyfin/`, `downloads/`, `store/migrations/001_init.s
 Writes only `local/`, `lira-core/Cargo.toml` and `tests/fixtures/audio/`. If the `store/local.rs` API is not
 enough, stop and ask instead of editing `store/`.
 
-- [ ] Add `lofty`, `blake3`, `walkdir` to `lira-core/Cargo.toml`.
-- [ ] Generate fixtures in `crates/lira-core/tests/fixtures/audio/` with ffmpeg, commands in its `README.md`:
+- [x] Add `lofty`, `blake3`, `walkdir` to `lira-core/Cargo.toml`.
+- [x] Generate fixtures in `crates/lira-core/tests/fixtures/audio/` with ffmpeg, commands in its `README.md`:
   `tagged.mp3`, `tagged.flac`, `tagged.opus` (≤ 1 s silence, title, artist, album, album artist, track 2, disc 1,
   year 2001, 1×1 embedded PNG) and `untagged.mp3`.
-- [ ] `local/ids.rs`:
+- [x] `local/ids.rs`:
 
   ```rust
   pub fn track_id(path: &Path) -> String;                      // blake3(absolute path bytes), hex, first 32
   pub fn album_id(album_artist: &str, album: &str) -> String;  // blake3("album\0" + lowercased artist + "\0" + lowercased album)
   pub fn artist_id(name: &str) -> String;                      // blake3("artist\0" + lowercased trimmed name)
   ```
-- [ ] `local/mod.rs` and `local/tags.rs` (`LoftyTagReader`):
+- [x] `local/mod.rs` and `local/tags.rs` (`LoftyTagReader`):
 
   ```rust
   pub struct TagInfo {
@@ -173,7 +173,7 @@ enough, stop and ask instead of editing `store/`.
       pub async fn tree(&self, folder: i64) -> Result<Vec<(PathBuf, Vec<String>)>, StoreError>;
   }
   ```
-- [ ] `local/scan.rs`:
+- [x] `local/scan.rs`:
   - Audio extensions, case-insensitive: `mp3 flac ogg oga opus m4a aac wav aif aiff wv ape mpc`.
   - `walkdir` with `follow_links(false)`; skip hidden directories.
   - Re-read a file only when its `size_bytes` or `mtime` differs from its `local_files` row.
@@ -185,12 +185,12 @@ enough, stop and ask instead of editing `store/`.
   - Fallbacks: no title → file stem; no artist → "Unknown artist"; no album artist → first artist.
   - A reader error counts as unreadable; the track is still inserted with fallbacks.
   - `path()` index updated after `scan`, `add_folder` (which does not scan) and `remove_folder`.
-- [ ] `local/covers.rs`:
+- [x] `local/covers.rs`:
   - Embedded picture → write `covers_dir/<blake3(bytes) first 32>.<ext>` if missing.
   - Otherwise the first of `cover|folder|front|album` + `.jpg|.jpeg|.png` (case-insensitive) in the file's
     directory, by content hash, copied the same way.
   - Album `image_tag` = the first tagged track's tag.
-- [ ] Tests (fake `TagReader`, temp dir unless noted):
+- [x] Tests (fake `TagReader`, temp dir unless noted):
   - IDs: same path → same ID; different paths → different IDs; album ID ignores case.
   - First scan inserts tracks, albums, artists and credits.
   - Second scan with nothing changed reads no tags.
@@ -205,7 +205,7 @@ enough, stop and ask instead of editing `store/`.
     hash; neither → no tag.
   - `LoftyTagReader` on the fixtures: every field read for tagged files; untagged reads empty fields, no error.
   - `add_folder` rejects nested roots both ways.
-- [ ] Stop and ask if `lofty` cannot give a picture's MIME type or a duration for a fixture format.
+- [x] Stop and ask if `lofty` cannot give a picture's MIME type or a duration for a fixture format.
 
 ## Task 3: Mixed queue (PR 1)
 
