@@ -38,6 +38,10 @@ impl Playability {
         account == self.local || Some(account) == self.signed_in
     }
 
+    pub fn is_local(&self, account: AccountId) -> bool {
+        account == self.local
+    }
+
     pub fn is_playable(&self, account: AccountId, track_id: &str) -> bool {
         if account == self.local {
             return true;

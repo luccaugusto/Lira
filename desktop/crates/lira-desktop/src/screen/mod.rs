@@ -6,6 +6,7 @@ pub mod artists;
 pub mod downloads;
 pub mod favourites;
 pub mod home;
+pub mod local;
 pub mod playlist;
 pub mod playlists;
 pub mod search;

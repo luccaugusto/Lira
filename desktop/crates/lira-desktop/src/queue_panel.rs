@@ -3,7 +3,7 @@
 
 use iced::widget::{button, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Fill};
-use lira_core::model::SourcedTrack;
+use lira_core::model::{AccountId, SourcedTrack};
 use lira_core::playback::PlaybackState;
 use lira_core::queue::{PlayQueue, QueueEntry};
 
@@ -42,14 +42,22 @@ enum Place {
 }
 
 /// The songs the panel lists, in its order: what plays now, then what plays next.
-pub fn shown_track_ids(queue: &PlayQueue<SourcedTrack>) -> Vec<String> {
+fn shown(queue: &PlayQueue<SourcedTrack>) -> impl Iterator<Item = &SourcedTrack> {
     queue
         .current()
         .into_iter()
         .chain(queue.added.iter())
         .chain(queue.upcoming())
-        .map(|entry| entry.item.track.id.clone())
-        .collect()
+        .map(|entry| &entry.item)
+}
+
+pub fn shown_track_ids(queue: &PlayQueue<SourcedTrack>) -> Vec<String> {
+    shown(queue).map(|item| item.track.id.clone()).collect()
+}
+
+/// Whether the panel lists a song of the `local` account, which a Jellyfin playlist can't hold.
+pub fn shows_local(queue: &PlayQueue<SourcedTrack>, local: AccountId) -> bool {
+    shown(queue).any(|item| item.account == local)
 }
 
 fn place(queue: &PlayQueue<SourcedTrack>, uid: i64) -> Option<Place> {
@@ -128,8 +136,8 @@ impl QueuePanel {
         Some(Playback::Remove(uid))
     }
 
-    /// "Save as playlist" is disabled when not `editable`.
-    pub fn view<'a>(&'a self, state: &'a PlaybackState, editable: bool) -> Element<'a, Message> {
+    /// "Save as playlist" is disabled when not `savable`.
+    pub fn view<'a>(&'a self, state: &'a PlaybackState, savable: bool) -> Element<'a, Message> {
         let queue = &state.queue;
         let Some(current) = queue.current() else {
             return container(text("Nothing is playing.").style(muted))
@@ -139,7 +147,7 @@ impl QueuePanel {
         };
         let save = button(text("Save as playlist").size(13))
             .style(button::secondary)
-            .on_press_maybe(editable.then_some(Message::SaveAsPlaylist));
+            .on_press_maybe(savable.then_some(Message::SaveAsPlaylist));
         let mut content = column![
             container(save).width(Fill).align_right(Fill),
             heading("Now playing"),
@@ -326,5 +334,13 @@ mod tests {
         panel.update(Message::Select(s3), &q);
         panel.update(Message::RemoveSelected, &q);
         assert_eq!(panel.selected, Some(uid(&q, "s2")));
+    }
+
+    #[test]
+    fn a_queue_with_a_local_song_is_one_a_jellyfin_playlist_cant_hold() {
+        let q = queue();
+        assert!(!shows_local(&q, 2));
+        let q = q.add(vec![SourcedTrack::new(2, test_track("l1", "l1"))]);
+        assert!(shows_local(&q, 2));
     }
 }

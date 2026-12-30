@@ -306,22 +306,22 @@ enough, stop and ask instead of editing `store/`.
 
 ## Task 6: Local files section (PR 2)
 
-- [ ] `screen/local.rs`: tabs Albums, Artists, Songs (existing screens with `services.local_account`) and Folders.
-- [ ] Folders tab:
+- [x] `screen/local.rs`: tabs Albums, Artists, Songs (existing screens with `services.local_account`) and Folders.
+- [x] Folders tab:
   - Root list with path, "unavailable" when missing.
   - Rows expand into sub-folders from `tree()`; each row has Play and Add to queue.
   - Add folder (`rfd::AsyncFileDialog::pick_folder`), Remove (with confirmation), Rescan.
   - Progress line: "Scanning <folder>: <seen> files" and "<n> files could not be read".
   - Nested-root errors show as a notice.
-- [ ] Empty library shows an empty state with Add folder.
-- [ ] Local album, artist and track rows hide the download button, the heart and "Add to playlist".
-- [ ] "Save queue as playlist" disabled while the queue holds a local song.
-- [ ] The top search field searches the local account while the Local section is open.
-- [ ] Album and artist pages opened from Local stay on the local account (the page stack carries the account).
+- [x] Empty library shows an empty state with Add folder.
+- [x] Local album, artist and track rows hide the download button, the heart and "Add to playlist".
+- [x] "Save queue as playlist" disabled while the queue holds a local song.
+- [x] The top search field searches the local account while the Local section is open.
+- [x] Album and artist pages opened from Local stay on the local account (the page stack carries the account).
 - [ ] Manual check: add a folder of mixed formats, browse, play an album gaplessly; seek; MPRIS shows title and
   cover; offline, local songs still play; rename a file and Rescan → old entry gone, new one present; remove the
   folder → songs vanish.
-- [ ] Stop and ask if album or artist pages read `Shell.account` directly, so carrying the account would reshape
+- [x] Stop and ask if album or artist pages read `Shell.account` directly, so carrying the account would reshape
   `Navigation` or `Content`.
 
 ## Task 7: Mixed playlists and favourites UI (PR 3)

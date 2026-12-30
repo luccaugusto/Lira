@@ -79,6 +79,12 @@ impl Search {
         }
     }
 
+    /// Shows the covers of local items.
+    pub fn local_covers(mut self) -> Self {
+        self.covers = Covers::local();
+        self
+    }
+
     pub fn update(&mut self, message: Message, services: &Services) -> Task<Message> {
         self.apply(message, &services.store, &services.covers)
     }

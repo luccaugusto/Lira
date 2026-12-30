@@ -177,6 +177,8 @@ struct Shell {
 
 struct Entry {
     id: u64,
+    /// The account the entry shows; pages opened from it show the same one.
+    account: AccountId,
     content: Content,
 }
 
@@ -190,6 +192,7 @@ impl Shell {
         let account = jellyfin.as_ref().map_or(services.local_account, |a| a.id);
         let root = Entry {
             id: 0,
+            account,
             content: Content::section(section, account, 0),
         };
         Self {
@@ -203,9 +206,13 @@ impl Shell {
         }
     }
 
-    /// The account new entries show: the Jellyfin one, else the local one.
-    fn account_id(&self) -> AccountId {
-        self.jellyfin.as_ref().map_or(self.local_account, |a| a.id)
+    /// The account the section's entries show: the local one in Local files, else the
+    /// Jellyfin one, else the local one.
+    fn section_account(&self, section: Section) -> AccountId {
+        match (&self.jellyfin, section) {
+            (Some(account), section) if section != Section::Local => account.id,
+            _ => self.local_account,
+        }
     }
 
     fn sections(&self) -> impl Iterator<Item = Section> + use<> {
@@ -215,24 +222,29 @@ impl Shell {
             .filter(move |section| jellyfin || section.is_local())
     }
 
-    fn entry(&mut self, make: impl FnOnce(AccountId, u64) -> Content) -> Entry {
+    /// A new entry for `account`; `make` gets whether it is the local account, and the key.
+    fn entry(&mut self, account: AccountId, make: impl FnOnce(bool, u64) -> Content) -> Entry {
         let id = self.next_id;
         self.next_id += 1;
         Entry {
             id,
-            content: make(self.account_id(), id),
+            account,
+            content: make(account == self.local_account, id),
         }
     }
 
     fn select(&mut self, section: Section) {
         self.section = section;
         self.search.clear();
-        let root = self.entry(|account, key| Content::section(section, account, key));
+        let account = self.section_account(section);
+        let root = self.entry(account, |_, key| Content::section(section, account, key));
         self.nav.reset(root);
     }
 
-    fn open(&mut self, page: Page) {
-        let entry = self.entry(|account, key| Content::page(page, account, key));
+    fn open(&mut self, page: Page, account: AccountId) {
+        let entry = self.entry(account, |local, key| {
+            Content::page(page, account, local, key)
+        });
         self.nav.push(entry);
     }
 
@@ -246,8 +258,10 @@ impl Shell {
         } else if searching {
             while !self.nav.current().content.is_search() && self.nav.back() {}
         } else {
-            let entry = self.entry(|account, key| {
-                Content::Search(search::Search::new(input.clone(), account, key))
+            let account = self.section_account(self.section);
+            let entry = self.entry(account, |local, key| {
+                let search = search::Search::new(input.clone(), account, key);
+                Content::Search(if local { search.local_covers() } else { search })
             });
             self.nav.push(entry);
         }
@@ -398,7 +412,10 @@ impl App {
                     return Task::none();
                 };
                 if let Some(page) = message.opened() {
-                    shell.open(page.clone());
+                    if let Some(entry) = shell.nav.get_mut(|entry| entry.id == id) {
+                        let account = entry.account;
+                        shell.open(page.clone(), account);
+                    }
                     return Task::none();
                 }
                 if let Some(playback) = message.playback() {
@@ -450,8 +467,10 @@ impl App {
                 Task::none()
             }
             Message::Player(player_bar::Message::OpenAlbum(id)) => {
-                if let State::Shell(shell) = &mut self.state {
-                    shell.open(Page::Album(id));
+                if let (State::Shell(shell), Some(entry)) =
+                    (&mut self.state, self.playback.current())
+                {
+                    shell.open(Page::Album(id), entry.item.account);
                 }
                 Task::none()
             }
@@ -467,6 +486,9 @@ impl App {
                 Task::none()
             }
             Message::Queue(queue_panel::Message::SaveAsPlaylist) => {
+                if !self.queue_savable() {
+                    return Task::none();
+                }
                 let ids = queue_panel::shown_track_ids(&self.playback.queue);
                 self.edit(Edit::AddToPlaylist(ids))
             }
@@ -597,6 +619,23 @@ impl App {
         picker.update(message, &self.services).map(Message::Picker)
     }
 
+    /// Whether the queue can be saved as a Jellyfin playlist: online, signed in, and with no
+    /// local song.
+    fn queue_savable(&self) -> bool {
+        matches!(&self.state, State::Shell(shell) if shell.jellyfin.is_some())
+            && !self.states.is_offline()
+            && !queue_panel::shows_local(&self.playback.queue, self.services.local_account)
+    }
+
+    /// Whether the song playing now can be favourited: it is a Jellyfin song and we're online.
+    fn current_editable(&self) -> bool {
+        !self.states.is_offline()
+            && self
+                .playback
+                .current()
+                .is_some_and(|entry| !self.states.is_local(entry.item.account))
+    }
+
     /// Whether the song playing now is a favourite, counting changes made since it was queued.
     fn current_favorite(&self) -> bool {
         self.playback.current().is_some_and(|entry| {
@@ -679,7 +718,7 @@ impl App {
                 if self.queue_open {
                     middle = middle.push(rule::vertical(1)).push(
                         self.queue_panel
-                            .view(&self.playback, editable)
+                            .view(&self.playback, self.queue_savable())
                             .map(Message::Queue),
                     );
                 }
@@ -694,7 +733,7 @@ impl App {
                                 &self.playback,
                                 self.queue_open,
                                 self.current_favorite(),
-                                editable,
+                                self.current_editable(),
                             )
                             .map(Message::Player),
                     )
