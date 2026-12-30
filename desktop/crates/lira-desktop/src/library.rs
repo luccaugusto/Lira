@@ -146,6 +146,7 @@ pub struct LibraryList<S: Source> {
     query: u64,
     total: Option<usize>,
     error: Option<String>,
+    local: bool,
 }
 
 impl<S: Source> LibraryList<S> {
@@ -159,7 +160,15 @@ impl<S: Source> LibraryList<S> {
             query: 0,
             total: None,
             error: None,
+            local: false,
         }
+    }
+
+    /// A list of local items: their covers are local files and nothing is downloaded.
+    pub fn local(mut self) -> Self {
+        self.covers = Covers::local();
+        self.local = true;
+        self
     }
 
     pub fn update(
@@ -288,7 +297,7 @@ impl<S: Source> LibraryList<S> {
     }
 
     pub fn view<'a>(&'a self, states: &'a SongStates) -> Element<'a, Message<S::Item>> {
-        let downloaded_only = self.source.downloaded_only();
+        let downloaded_only = self.source.downloaded_only().filter(|_| !self.local);
         let body: Element<'a, Message<S::Item>> = if self.total == Some(0) && self.error.is_none() {
             let empty = match downloaded_only {
                 Some(true) => "Nothing downloaded here yet.",
@@ -501,7 +510,11 @@ pub fn test_covers() -> (tempfile::TempDir, CoverCache) {
     }
 
     let dir = tempfile::tempdir().unwrap();
-    let cache = CoverCache::new(dir.path(), std::sync::Arc::new(NoCovers), None);
+    let cache = CoverCache::new(
+        dir.path().join("covers"),
+        std::sync::Arc::new(NoCovers),
+        None,
+    );
     (dir, cache)
 }
 

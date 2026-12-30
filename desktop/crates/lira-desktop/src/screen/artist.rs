@@ -66,6 +66,12 @@ impl ArtistPage {
         }
     }
 
+    /// Shows the covers of local items.
+    pub fn local_covers(mut self) -> Self {
+        self.covers = Covers::local();
+        self
+    }
+
     pub fn update(&mut self, message: Message, services: &Services) -> Task<Message> {
         self.apply(message, &services.store, &services.covers)
     }
@@ -122,19 +128,18 @@ impl ArtistPage {
         let artist = &detail.artist;
         let editable = !states.is_offline();
         let handle = header_cover(detail).and_then(|key| self.covers.get(&key));
-        let header = row![
-            cover(handle, COVER, 1.0),
-            column![
-                text(&artist.name).size(28),
-                text(count_label(detail.albums.len() as i64, "album", "albums")).style(muted),
-                favorite_button(
-                    artist.is_favorite,
-                    editable.then(|| Message::Edit(artist_favorite(detail))),
-                ),
-            ]
-            .spacing(6),
+        let mut facts = column![
+            text(&artist.name).size(28),
+            text(count_label(detail.albums.len() as i64, "album", "albums")).style(muted),
         ]
-        .spacing(20);
+        .spacing(6);
+        if !states.is_local(self.account) {
+            facts = facts.push(favorite_button(
+                artist.is_favorite,
+                editable.then(|| Message::Edit(artist_favorite(detail))),
+            ));
+        }
+        let header = row![cover(handle, COVER, 1.0), facts].spacing(20);
 
         let mut content = column![header].spacing(16).padding(16);
         if !detail.albums.is_empty() {

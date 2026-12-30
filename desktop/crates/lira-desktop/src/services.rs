@@ -13,6 +13,7 @@ use lira_core::downloads::transport::HttpDownloadTransport;
 use lira_core::downloads::{DownloadedSongs, Downloads};
 use lira_core::favorites::Favorites;
 use lira_core::history::{PlayHistory, PlayHistoryUploader};
+use lira_core::local::{LocalLibrary, LoftyTagReader};
 use lira_core::model::{Account, AccountId, PlayReport, Track};
 use lira_core::playability::{self, Playability};
 use lira_core::playback::{CoordinatorDeps, PlaybackCoordinator, PlaybackHandle, PlaybackState};
@@ -62,6 +63,8 @@ pub struct Services {
     pub playback_error: Option<String>,
     pub favorites: Favorites,
     pub playlists: PlaylistEditor,
+    pub local: LocalLibrary,
+    pub local_account: AccountId,
 }
 
 impl Services {
@@ -125,11 +128,12 @@ impl Services {
         session.add_sign_out_hook(downloads.sign_out_hook());
         let (downloaded, downloaded_rx) = watch::channel(HashSet::new());
         tokio::spawn(follow_downloaded(downloads.songs(), downloaded));
+        let local_account = store.local_account().await?;
         let playability = playability::follow(
             connectivity.online(),
             downloaded_rx,
             session.account(),
-            store.local_account().await?,
+            local_account,
         );
 
         let covers_dir = CoverCache::default_dir().unwrap_or_else(|| data_dir.join("covers"));
@@ -141,6 +145,13 @@ impl Services {
                 move |item: &str, tag: &str| downloads.cover_file(item, tag)
             }))),
         );
+
+        let local = LocalLibrary::new(
+            store.clone(),
+            Arc::new(LoftyTagReader),
+            covers.local_dir().to_path_buf(),
+        )
+        .await?;
 
         let play_server = Arc::new(SignedInPlayServer {
             client: client.clone(),
@@ -159,13 +170,20 @@ impl Services {
             });
         }
 
-        let locator = Arc::new(SongLocator {
-            downloads: downloads.clone(),
-            stream: StreamLocator {
-                client: client.clone(),
-                account: session.account(),
+        let locator = Arc::new(CompositeLocator {
+            local_account,
+            local_path: {
+                let local = local.clone();
+                move |id: &str| local.path(id)
             },
-            online: connectivity.online(),
+            songs: SongLocator {
+                downloads: downloads.clone(),
+                stream: StreamLocator {
+                    client: client.clone(),
+                    account: session.account(),
+                },
+                online: connectivity.online(),
+            },
         });
         let playback = Playback {
             locator,
@@ -198,7 +216,19 @@ impl Services {
             playback_error,
             favorites,
             playlists,
+            local,
+            local_account,
         })
+    }
+
+    /// Scans the local folders unless a scan is running. Needs a tokio runtime.
+    pub fn scan_local(&self) {
+        let local = self.local.clone();
+        tokio::spawn(async move {
+            if let Err(error) = local.scan().await {
+                tracing::warn!("couldn't scan the local folders: {error}");
+            }
+        });
     }
 
     /// Syncs `account`'s library now and then periodically. Needs a tokio runtime.
@@ -305,6 +335,27 @@ impl Locator for SongLocator {
             *self.online.borrow(),
             || self.stream.locate(account, track),
         )
+    }
+}
+
+/// Plays a local song from its file, and any other through `songs`.
+struct CompositeLocator<F, L> {
+    local_account: AccountId,
+    local_path: F,
+    songs: L,
+}
+
+impl<F, L> Locator for CompositeLocator<F, L>
+where
+    F: Fn(&str) -> Option<PathBuf> + Send + Sync,
+    L: Locator,
+{
+    fn locate(&self, account: AccountId, track: &Track) -> Option<Location> {
+        if account == self.local_account {
+            (self.local_path)(&track.id).map(Location::File)
+        } else {
+            self.songs.locate(account, track)
+        }
     }
 }
 
@@ -492,13 +543,15 @@ async fn persist_volume(store: Store, mut state: watch::Receiver<PlaybackState>)
     }
 }
 
-/// The song's cover file if one is cached on disk already; never fetches.
+/// The song's cover file if one is cached on disk already, or a local cover; never fetches.
 fn cached_cover(covers: &CoverCache, track: &Track) -> Option<PathBuf> {
     let (item, tag) = (track.image_item_id.as_deref()?, track.image_tag.as_deref()?);
     [player_bar::COVER_SIZE, track_row::COVER_SIZE]
         .into_iter()
         .map(|size| covers.path(&CoverKey::new(item, tag, size)))
         .find(|path| path.is_file())
+        // A local tag is the hash of the image's bytes, so it can't name another image.
+        .or_else(|| covers.local_file(tag))
 }
 
 fn hostname() -> String {
@@ -600,6 +653,54 @@ mod tests {
         );
     }
 
+    const LOCAL: AccountId = 2;
+
+    fn composite(
+        signed_in: Option<AccountId>,
+    ) -> CompositeLocator<impl Fn(&str) -> Option<PathBuf> + Send + Sync, StreamLocator> {
+        CompositeLocator {
+            local_account: LOCAL,
+            local_path: |id: &str| (id == "l1").then(|| PathBuf::from("/music/song.flac")),
+            songs: stream_locator(Some("tok"), signed_in),
+        }
+    }
+
+    #[test]
+    fn a_local_song_plays_from_its_file() {
+        let location = composite(Some(SIGNED_IN)).locate(LOCAL, &test_track("l1", "Song"));
+        assert!(
+            matches!(location, Some(Location::File(path)) if path == Path::new("/music/song.flac"))
+        );
+    }
+
+    #[test]
+    fn a_local_song_without_a_file_doesnt_play() {
+        assert!(
+            composite(Some(SIGNED_IN))
+                .locate(LOCAL, &test_track("gone", "Song"))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn other_songs_go_to_the_song_locator() {
+        let locator = composite(Some(SIGNED_IN));
+        assert!(matches!(
+            locator.locate(SIGNED_IN, &test_track("t1", "Song")),
+            Some(Location::Stream { .. })
+        ));
+        assert!(
+            locator
+                .locate(SIGNED_IN + 5, &test_track("t1", "Song"))
+                .is_none()
+        );
+        assert!(
+            composite(None)
+                .locate(SIGNED_IN, &test_track("t1", "Song"))
+                .is_none()
+        );
+    }
+
     fn stream() -> Option<Location> {
         Some(Location::Stream {
             url: "http://server/Audio/t1/stream?static=true".into(),
@@ -689,15 +790,23 @@ mod tests {
 
     #[test]
     fn only_a_cover_already_on_disk_is_given() {
-        let (dir, covers) = test_covers();
+        let (_dir, covers) = test_covers();
         let track = test_track("t1", "Song");
         assert_eq!(cached_cover(&covers, &track), None);
 
         let key = CoverKey::new("a1", "tag", track_row::COVER_SIZE);
+        std::fs::create_dir_all(covers.path(&key).parent().unwrap()).unwrap();
         std::fs::write(covers.path(&key), b"jpeg").unwrap();
-        assert_eq!(
-            cached_cover(&covers, &track),
-            Some(dir.path().join(key.file_name()))
-        );
+        assert_eq!(cached_cover(&covers, &track), Some(covers.path(&key)));
+    }
+
+    #[test]
+    fn a_local_cover_is_given_by_its_tag() {
+        let (_dir, covers) = test_covers();
+        let track = test_track("t1", "Song");
+        std::fs::create_dir_all(covers.local_dir()).unwrap();
+        let file = covers.local_dir().join("tag.jpg");
+        std::fs::write(&file, b"jpeg").unwrap();
+        assert_eq!(cached_cover(&covers, &track), Some(file));
     }
 }

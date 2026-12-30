@@ -25,9 +25,24 @@ pub struct Covers {
     shown: HashMap<CoverKey, Option<Handle>>,
     /// Dropping a handle cancels its load.
     loading: HashMap<CoverKey, task::Handle>,
+    /// Every key is a local cover's, whatever it says.
+    local: bool,
 }
 
 impl Covers {
+    /// The covers of a screen that shows only local songs, albums and artists.
+    pub fn local() -> Self {
+        Self {
+            local: true,
+            ..Self::default()
+        }
+    }
+
+    fn key(&self, mut key: CoverKey) -> CoverKey {
+        key.local |= self.local;
+        key
+    }
+
     /// Makes `keys` the covers this screen shows: covers already in memory are ready at once,
     /// the others load in the returned task, and loads of covers no longer wanted stop.
     pub fn show(
@@ -35,7 +50,7 @@ impl Covers {
         keys: impl IntoIterator<Item = CoverKey>,
         cache: &CoverCache,
     ) -> Task<Loaded> {
-        let wanted: HashSet<CoverKey> = keys.into_iter().collect();
+        let wanted: HashSet<CoverKey> = keys.into_iter().map(|key| self.key(key)).collect();
         self.shown.retain(|key, _| wanted.contains(key));
         self.loading.retain(|key, _| wanted.contains(key));
 
@@ -71,7 +86,10 @@ impl Covers {
     }
 
     pub fn get(&self, key: &CoverKey) -> Option<&Handle> {
-        self.shown.get(key)?.as_ref()
+        match self.local && !key.local {
+            true => self.shown.get(&self.key(key.clone()))?.as_ref(),
+            false => self.shown.get(key)?.as_ref(),
+        }
     }
 }
 
@@ -183,5 +201,22 @@ mod tests {
         assert!(covers.get(&key("a")).is_none());
         let _ = covers.show([key("a")], &cache);
         assert!(covers.loading.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_local_screen_reads_its_covers_from_local_files_by_their_plain_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = CoverCache::new(dir.path().join("covers"), Arc::new(Bytes), None);
+        std::fs::create_dir_all(cache.local_dir()).unwrap();
+        std::fs::write(cache.local_dir().join("t.jpg"), b"local").unwrap();
+        let mut covers = Covers::local();
+
+        let _ = covers.show([key("a")], &cache);
+        assert!(covers.loading.contains_key(&CoverKey::local("a", "t", 80)));
+        covers.loaded(Loaded {
+            key: CoverKey::local("a", "t", 80),
+            handle: Some(Handle::from_bytes(b"local".to_vec())),
+        });
+        assert!(covers.get(&key("a")).is_some());
     }
 }

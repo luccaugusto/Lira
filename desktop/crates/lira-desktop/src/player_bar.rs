@@ -4,6 +4,7 @@
 use iced::widget::{button, column, container, row, slider, text};
 use iced::{Alignment, Element, Fill, Task};
 use lira_core::favorites::FavoriteKind;
+use lira_core::model::AccountId;
 use lira_core::playback::PlaybackState;
 use lira_core::queue::RepeatMode;
 
@@ -46,18 +47,27 @@ pub enum Message {
     Cover(cover::Loaded),
 }
 
-#[derive(Default)]
 pub struct PlayerBar {
     /// Where the seek slider is held, while it is dragged.
     seeking: Option<u64>,
     covers: Covers,
+    local: AccountId,
 }
 
 impl PlayerBar {
+    /// `local` is the local account, whose songs' covers come from local files.
+    pub fn new(local: AccountId) -> Self {
+        Self {
+            seeking: None,
+            covers: Covers::default(),
+            local,
+        }
+    }
+
     /// Follows a new playback state: loads the cover of the song playing now.
     pub fn changed(&mut self, state: &PlaybackState, cache: &CoverCache) -> Task<Message> {
         self.covers
-            .show(current_cover(state), cache)
+            .show(current_cover(state, self.local), cache)
             .map(Message::Cover)
     }
 
@@ -88,7 +98,7 @@ impl PlayerBar {
         editable: bool,
     ) -> Element<'a, Message> {
         let current = state.current().map(|entry| &entry.item.track);
-        let handle = current_cover(state).and_then(|key| self.covers.get(&key));
+        let handle = current_cover(state, self.local).and_then(|key| self.covers.get(&key));
 
         let song: Element<'a, Message> = match current {
             Some(track) => {
@@ -209,13 +219,17 @@ impl PlayerBar {
     }
 }
 
-fn current_cover(state: &PlaybackState) -> Option<CoverKey> {
-    let track = &state.current()?.item.track;
-    Some(CoverKey::new(
-        track.image_item_id.as_deref()?,
-        track.image_tag.as_deref()?,
-        COVER_SIZE,
-    ))
+fn current_cover(state: &PlaybackState, local: AccountId) -> Option<CoverKey> {
+    let entry = &state.current()?.item;
+    let (item, tag) = (
+        entry.track.image_item_id.as_deref()?,
+        entry.track.image_tag.as_deref()?,
+    );
+    Some(if entry.account == local {
+        CoverKey::local(item, tag, COVER_SIZE)
+    } else {
+        CoverKey::new(item, tag, COVER_SIZE)
+    })
 }
 
 fn repeat_label(mode: RepeatMode) -> &'static str {
@@ -245,6 +259,8 @@ mod tests {
     use super::*;
     use crate::screen::songs::test_track;
 
+    const LOCAL: AccountId = 2;
+
     #[test]
     fn times_read_as_minutes_and_seconds() {
         assert_eq!(times(65_000, Some(200_000)), ("1:05".into(), "3:20".into()));
@@ -254,7 +270,7 @@ mod tests {
 
     #[test]
     fn a_seek_happens_when_the_slider_is_let_go() {
-        let mut bar = PlayerBar::default();
+        let mut bar = PlayerBar::new(LOCAL);
         assert_eq!(bar.update(Message::Seeking(1_000.0)), None);
         assert_eq!(bar.update(Message::Seeking(42_500.7)), None);
         assert_eq!(
@@ -266,7 +282,7 @@ mod tests {
 
     #[test]
     fn controls_pass_through() {
-        let mut bar = PlayerBar::default();
+        let mut bar = PlayerBar::new(LOCAL);
         assert_eq!(
             bar.update(Message::Control(Playback::SetVolume(30))),
             Some(Playback::SetVolume(30))
@@ -282,10 +298,24 @@ mod tests {
             ..PlaybackState::default()
         };
         assert_eq!(
-            current_cover(&state),
+            current_cover(&state, LOCAL),
             Some(CoverKey::new("a1", "tag", COVER_SIZE))
         );
-        assert_eq!(current_cover(&PlaybackState::default()), None);
+        assert_eq!(current_cover(&PlaybackState::default(), LOCAL), None);
+    }
+
+    #[test]
+    fn a_local_songs_cover_is_a_local_cover() {
+        let state = PlaybackState {
+            queue: Arc::new(
+                PlayQueue::default().add(vec![SourcedTrack::new(LOCAL, test_track("t1", "Song"))]),
+            ),
+            ..PlaybackState::default()
+        };
+        assert_eq!(
+            current_cover(&state, LOCAL),
+            Some(CoverKey::local("a1", "tag", COVER_SIZE))
+        );
     }
 
     #[test]

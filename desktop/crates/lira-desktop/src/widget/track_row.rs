@@ -45,22 +45,29 @@ impl SongStates {
         self.playability.is_playable(account, track_id)
     }
 
+    pub fn is_local(&self, account: AccountId) -> bool {
+        self.playability.is_local(account)
+    }
+
     pub fn download_state(&self, track_id: &str) -> Option<DownloadState> {
         self.downloads.state(track_id)
     }
 }
 
-/// A row for `track` of `account`, greyed out and marked as `states` says.
+/// A row for `track` of `account`, greyed out and marked as `states` says. A local song's row
+/// offers no edits.
 pub fn song_row<'a, M>(
     account: AccountId,
     track: &'a Track,
     states: &SongStates,
 ) -> TrackRow<'a, M> {
-    track_row(
+    let mut row = track_row(
         track,
         states.is_playable(account, &track.id),
         states.download_state(&track.id),
-    )
+    );
+    row.local = states.is_local(account);
+    row
 }
 
 /// The key of a track row's cover, when the track has one.
@@ -94,6 +101,8 @@ pub struct TrackRow<'a, M> {
     on_add_to_queue: Option<M>,
     heart: Heart<M>,
     on_add_to_playlist: Option<M>,
+    /// A local song: [`TrackRow::edits`] adds nothing.
+    local: bool,
 }
 
 pub fn track_row<M>(
@@ -111,6 +120,7 @@ pub fn track_row<M>(
         on_add_to_queue: None,
         heart: Heart::Mark,
         on_add_to_playlist: None,
+        local: false,
     }
 }
 
@@ -148,6 +158,9 @@ impl<'a, M> TrackRow<'a, M> {
     /// menu, both sending `wrap`ped [`Edit`]s; the heart is disabled and the menu item gone when
     /// not `editable`.
     pub fn edits(mut self, editable: bool, wrap: impl Fn(Edit) -> M) -> Self {
+        if self.local {
+            return self;
+        }
         let track = self.track;
         self.heart = Heart::Button(editable.then(|| wrap(Edit::toggle_favorite(track))));
         self.on_add_to_playlist = editable.then(|| wrap(Edit::add_to_playlist([track])));
@@ -167,6 +180,7 @@ impl<'a, M: Clone + 'a> From<TrackRow<'a, M>> for Element<'a, M> {
             on_add_to_queue,
             heart,
             on_add_to_playlist,
+            local: _,
         } = track_row;
         let alpha = if playable { 1.0 } else { DISABLED_ALPHA };
         let faded = move |base: fn(&Theme) -> Color| {
@@ -342,5 +356,22 @@ mod tests {
         );
         assert_eq!(cover_key(&track(Some("album1"), None)), None);
         assert_eq!(cover_key(&track(None, Some("tag1"))), None);
+    }
+
+    #[test]
+    fn a_local_songs_row_offers_no_edits() {
+        let states = SongStates {
+            playability: Playability::new(true, Some(1), 2, []),
+            ..SongStates::default()
+        };
+        let song = track(None, None);
+
+        let local = song_row::<Edit>(2, &song, &states).edits(true, |edit| edit);
+        assert!(matches!(local.heart, Heart::Mark));
+        assert!(local.on_add_to_playlist.is_none());
+
+        let jellyfin = song_row::<Edit>(1, &song, &states).edits(true, |edit| edit);
+        assert!(matches!(jellyfin.heart, Heart::Button(Some(_))));
+        assert!(jellyfin.on_add_to_playlist.is_some());
     }
 }

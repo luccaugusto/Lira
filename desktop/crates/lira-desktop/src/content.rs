@@ -9,7 +9,8 @@ use crate::library::LibraryList;
 use crate::message::{Edit, Playback};
 use crate::navigation::Page;
 use crate::screen::{
-    album, albums, artist, artists, downloads, favourites, home, playlist, playlists, search, songs,
+    album, albums, artist, artists, downloads, favourites, home, local, playlist, playlists,
+    search, songs,
 };
 use crate::services::Services;
 use crate::widget::track_row::SongStates;
@@ -26,6 +27,7 @@ pub enum Content {
     Artist(artist::ArtistPage),
     Playlist(playlist::PlaylistPage),
     Downloads(downloads::DownloadsScreen),
+    Local(local::LocalScreen),
     /// The shell shows its own account screen.
     Account,
 }
@@ -43,6 +45,7 @@ pub enum Message {
     Artist(artist::Message),
     Playlist(playlist::Message),
     Downloads(downloads::Message),
+    Local(local::Message),
 }
 
 impl Message {
@@ -61,6 +64,7 @@ impl Message {
             | Message::Playlist(playlist::Message::List(List::Open(page)))
             | Message::Downloads(downloads::Message::Open(page)) => Some(page),
             Message::Favourites(message) => message.opened(),
+            Message::Local(message) => message.opened(),
             _ => None,
         }
     }
@@ -76,6 +80,7 @@ impl Message {
             | Message::Album(album::Message::Playback(playback))
             | Message::Artist(artist::Message::Playback(playback)) => Some(playback),
             Message::Favourites(message) => message.playback(),
+            Message::Local(message) => message.playback(),
             _ => None,
         }
     }
@@ -91,6 +96,7 @@ impl Message {
             | Message::Album(album::Message::Edit(edit))
             | Message::Artist(artist::Message::Edit(edit)) => Some(edit),
             Message::Favourites(message) => message.edit(),
+            Message::Local(message) => message.edit(),
             _ => None,
         }
     }
@@ -117,14 +123,22 @@ impl Content {
             )),
             Section::Favourites => Content::Favourites(favourites::Favourites::new(account, key)),
             Section::Downloads => Content::Downloads(downloads::DownloadsScreen::new(account, key)),
+            Section::Local => Content::Local(local::LocalScreen::new(account, key)),
             Section::Account => Content::Account,
         }
     }
 
-    pub fn page(page: Page, account: AccountId, key: u64) -> Self {
+    /// `local` says `account` is the local one.
+    pub fn page(page: Page, account: AccountId, local: bool, key: u64) -> Self {
         match page {
-            Page::Album(id) => Content::Album(album::AlbumPage::new(id, account, key)),
-            Page::Artist(id) => Content::Artist(artist::ArtistPage::new(id, account, key)),
+            Page::Album(id) => {
+                let page = album::AlbumPage::new(id, account, key);
+                Content::Album(if local { page.local_covers() } else { page })
+            }
+            Page::Artist(id) => {
+                let page = artist::ArtistPage::new(id, account, key);
+                Content::Artist(if local { page.local_covers() } else { page })
+            }
             Page::Playlist { id, name } => {
                 Content::Playlist(playlist::PlaylistPage::new(id, name, account, key))
             }
@@ -144,6 +158,7 @@ impl Content {
             Content::Playlists(screen) => screen.restore_scroll(),
             Content::Favourites(screen) => screen.restore_scroll(),
             Content::Playlist(screen) => screen.list.restore_scroll(),
+            Content::Local(screen) => screen.restore_scroll(),
             _ => Task::none(),
         }
     }
@@ -183,6 +198,9 @@ impl Content {
             (Content::Downloads(screen), Message::Downloads(m)) => {
                 screen.update(m, services).map(Message::Downloads)
             }
+            (Content::Local(screen), Message::Local(m)) => {
+                screen.update(m, services).map(Message::Local)
+            }
             _ => Task::none(),
         }
     }
@@ -201,6 +219,7 @@ impl Content {
             Content::Artist(screen) => screen.view(states).map(Message::Artist),
             Content::Playlist(screen) => screen.view(states).map(Message::Playlist),
             Content::Downloads(screen) => screen.view().map(Message::Downloads),
+            Content::Local(screen) => screen.view(states).map(Message::Local),
             Content::Account => center(text("Nothing here yet.")).into(),
         }
     }
@@ -218,6 +237,7 @@ impl Content {
             Content::Artist(screen) => screen.subscription(services).map(Message::Artist),
             Content::Playlist(screen) => screen.subscription(services).map(Message::Playlist),
             Content::Downloads(screen) => screen.subscription(services).map(Message::Downloads),
+            Content::Local(screen) => screen.subscription(services).map(Message::Local),
             Content::Account => Subscription::none(),
         }
     }

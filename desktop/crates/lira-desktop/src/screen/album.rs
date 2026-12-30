@@ -67,6 +67,12 @@ impl AlbumPage {
         }
     }
 
+    /// Shows the covers of local items.
+    pub fn local_covers(mut self) -> Self {
+        self.covers = Covers::local();
+        self
+    }
+
     pub fn update(&mut self, message: Message, services: &Services) -> Task<Message> {
         match message {
             Message::Download(message) => self
@@ -148,30 +154,37 @@ impl AlbumPage {
             facts = format!("{year} · {facts}");
         }
         let editable = !states.is_offline();
-        let header = row![
-            cover(handle, COVER, 1.0),
-            column![
-                text(&album.name).size(28),
-                artists,
-                text(facts).style(muted),
-                row![
-                    button(text("Play")).on_press(Message::Play(PlayFrom::Start)),
-                    button(text("Shuffle"))
-                        .style(button::secondary)
-                        .on_press(Message::Play(PlayFrom::Shuffle)),
-                    favorite_button(
-                        album.is_favorite,
-                        editable.then(|| Message::Edit(album_favorite(detail))),
-                    ),
+        let mut actions = row![
+            button(text("Play")).on_press(Message::Play(PlayFrom::Start)),
+            button(text("Shuffle"))
+                .style(button::secondary)
+                .on_press(Message::Play(PlayFrom::Shuffle)),
+        ]
+        .spacing(8);
+        // A local album is neither a server favourite, in a server playlist, nor downloaded.
+        if !states.is_local(self.account) {
+            actions = actions
+                .push(favorite_button(
+                    album.is_favorite,
+                    editable.then(|| Message::Edit(album_favorite(detail))),
+                ))
+                .push(
                     button(text("Add to playlist"))
                         .style(button::secondary)
                         .on_press_maybe(
                             (editable && !detail.tracks.is_empty())
                                 .then(|| Message::Edit(Edit::add_to_playlist(&detail.tracks))),
                         ),
-                    self.download.view().map(Message::Download),
-                ]
-                .spacing(8),
+                )
+                .push(self.download.view().map(Message::Download));
+        }
+        let header = row![
+            cover(handle, COVER, 1.0),
+            column![
+                text(&album.name).size(28),
+                artists,
+                text(facts).style(muted),
+                actions,
             ]
             .spacing(6),
         ]
@@ -194,9 +207,13 @@ impl AlbumPage {
     }
 
     pub fn subscription(&self, services: &Services) -> Subscription<Message> {
+        let library = library_changes(("album", self.account, self.key), &services.store)
+            .map(|_| Message::Changed);
+        if self.account == services.local_account {
+            return library;
+        }
         Subscription::batch([
-            library_changes(("album", self.account, self.key), &services.store)
-                .map(|_| Message::Changed),
+            library,
             self.download
                 .subscription(&services.store)
                 .map(Message::Download),
