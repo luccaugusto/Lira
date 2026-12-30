@@ -105,39 +105,92 @@ pub(super) fn track_from(r: &Row) -> rusqlite::Result<Track> {
     track_from_at(r, 0)
 }
 
-const DONE_TRACK: &str = "EXISTS (SELECT 1 FROM downloads d WHERE d.account_id = t.account_id AND d.track_id = t.id AND d.state = 'done')";
+/// Which accounts a list query covers.
+#[derive(Debug, Clone, Copy)]
+enum Scope {
+    /// `:account` only.
+    One,
+    /// `:signed` (may be NULL) and `:local`; the signed-in account's rows come first.
+    Both,
+}
 
-/// Artists credited on some album; as in the Android app's Artists tab.
-const ARTIST_WHERE: &str = "a.account_id = :account
-    AND EXISTS (SELECT 1 FROM album_artists x WHERE x.account_id = a.account_id AND x.artist_id = a.id)
-    AND (:fav = 0 OR a.is_favorite = 1)
-    AND (:dl = 0 OR EXISTS (
-        SELECT 1 FROM album_artists x
-        JOIN tracks t ON t.account_id = x.account_id AND t.album_id = x.album_id
-        WHERE x.account_id = a.account_id AND x.artist_id = a.id AND EXISTS (SELECT 1 FROM downloads d WHERE d.account_id = t.account_id AND d.track_id = t.id AND d.state = 'done')))";
+impl Scope {
+    fn accounts(self, col: &str) -> String {
+        match self {
+            Scope::One => format!("{col} = :account"),
+            Scope::Both => format!("{col} IN (:signed, :local)"),
+        }
+    }
 
-const ALBUM_WHERE: &str = "a.account_id = :account
-    AND (:fav = 0 OR a.is_favorite = 1)
-    AND (:dl = 0 OR EXISTS (
-        SELECT 1 FROM tracks t WHERE t.account_id = a.account_id AND t.album_id = a.id AND EXISTS (SELECT 1 FROM downloads d WHERE d.account_id = t.account_id AND d.track_id = t.id AND d.state = 'done')))";
+    /// Local songs are always available offline.
+    fn always_offline(self, col: &str) -> String {
+        match self {
+            Scope::One => "0".into(),
+            Scope::Both => format!("{col} = :local"),
+        }
+    }
+}
 
-fn track_where() -> String {
+fn done(account: &str, track: &str) -> String {
     format!(
-        "t.account_id = :account AND (:fav = 0 OR t.is_favorite = 1) AND (:dl = 0 OR {DONE_TRACK})"
+        "EXISTS (SELECT 1 FROM downloads d WHERE d.account_id = {account} AND d.track_id = {track} AND d.state = 'done')"
     )
 }
 
-const PLAYLIST_WHERE: &str = "p.account_id = :account
-    AND (:dl = 0 OR EXISTS (
-        SELECT 1 FROM playlist_items pi
-        JOIN downloads d ON d.account_id = pi.account_id AND d.track_id = pi.track_id AND d.state = 'done'
-        WHERE pi.account_id = p.account_id AND pi.playlist_id = p.id))";
+/// Artists credited on some album; as in the Android app's Artists tab.
+fn artist_where(scope: Scope) -> String {
+    format!(
+        "{} AND EXISTS (SELECT 1 FROM album_artists x WHERE x.account_id = a.account_id AND x.artist_id = a.id)
+        AND (:fav = 0 OR a.is_favorite = 1)
+        AND (:dl = 0 OR {} OR EXISTS (
+            SELECT 1 FROM album_artists x
+            JOIN tracks t ON t.account_id = x.account_id AND t.album_id = x.album_id
+            WHERE x.account_id = a.account_id AND x.artist_id = a.id AND {}))",
+        scope.accounts("a.account_id"),
+        scope.always_offline("a.account_id"),
+        done("t.account_id", "t.id"),
+    )
+}
 
+fn album_where(scope: Scope) -> String {
+    format!(
+        "{} AND (:fav = 0 OR a.is_favorite = 1)
+        AND (:dl = 0 OR {} OR EXISTS (
+            SELECT 1 FROM tracks t WHERE t.account_id = a.account_id AND t.album_id = a.id AND {}))",
+        scope.accounts("a.account_id"),
+        scope.always_offline("a.account_id"),
+        done("t.account_id", "t.id"),
+    )
+}
+
+fn track_where(scope: Scope) -> String {
+    format!(
+        "{} AND (:fav = 0 OR t.is_favorite = 1) AND (:dl = 0 OR {} OR {})",
+        scope.accounts("t.account_id"),
+        scope.always_offline("t.account_id"),
+        done("t.account_id", "t.id"),
+    )
+}
+
+/// `:dl` keeps playlists with at least one song available offline.
+fn playlist_where(scope: Scope) -> String {
+    format!(
+        "{} AND (:dl = 0 OR EXISTS (
+            SELECT 1 FROM playlist_items pi
+            WHERE pi.account_id = p.account_id AND pi.playlist_id = p.id
+              AND ({} OR {})))",
+        scope.accounts("p.account_id"),
+        scope.always_offline("pi.item_account_id"),
+        done("pi.item_account_id", "pi.track_id"),
+    )
+}
+
+/// Column 6 is the playlist's account.
 const PLAYLIST_SELECT: &str =
-    "SELECT p.id, p.name, p.sort_name, p.image_tag, COUNT(t.id), SUM(t.duration_ms)
+    "SELECT p.id, p.name, p.sort_name, p.image_tag, COUNT(t.id), SUM(t.duration_ms), p.account_id
     FROM playlists p
     LEFT JOIN playlist_items i ON i.account_id = p.account_id AND i.playlist_id = p.id
-    LEFT JOIN tracks t ON t.account_id = i.account_id AND t.id = i.track_id";
+    LEFT JOIN tracks t ON t.account_id = i.item_account_id AND t.id = i.track_id";
 
 fn playlist_summary_from(r: &Row) -> rusqlite::Result<PlaylistSummary> {
     Ok(PlaylistSummary {
@@ -186,7 +239,7 @@ fn playlist_tracks(
 ) -> rusqlite::Result<Vec<PlaylistTrack>> {
     c.prepare(&format!(
         "SELECT i.position, {TRACK_COLS} FROM playlist_items i
-         JOIN tracks t ON t.account_id = i.account_id AND t.id = i.track_id
+         JOIN tracks t ON t.account_id = i.item_account_id AND t.id = i.track_id
          WHERE i.account_id = ?1 AND i.playlist_id = ?2
          ORDER BY i.position LIMIT ?3 OFFSET ?4"
     ))?
@@ -221,7 +274,8 @@ fn albums_where(
     limit: i64,
 ) -> rusqlite::Result<Vec<Album>> {
     c.prepare(&format!(
-        "SELECT {ALBUM_COLS} FROM albums a WHERE {ALBUM_WHERE} ORDER BY {order} LIMIT :limit OFFSET :offset"
+        "SELECT {ALBUM_COLS} FROM albums a WHERE {} ORDER BY {order} LIMIT :limit OFFSET :offset",
+        album_where(Scope::One)
     ))?
     .query_map(
         named_params! {":account": account, ":fav": filter.favorites_only, ":dl": filter.downloaded_only, ":limit": limit, ":offset": offset},
@@ -239,7 +293,7 @@ impl Store {
         self.call(move |c| {
             count(
                 c,
-                &format!("SELECT COUNT(*) FROM artists a WHERE {ARTIST_WHERE}"),
+                &format!("SELECT COUNT(*) FROM artists a WHERE {}", artist_where(Scope::One)),
                 named_params! {":account": account, ":fav": filter.favorites_only, ":dl": filter.downloaded_only},
             )
         })
@@ -256,8 +310,9 @@ impl Store {
     ) -> Result<Vec<Artist>, StoreError> {
         self.call(move |c| {
             c.prepare(&format!(
-                "SELECT {ARTIST_COLS} FROM artists a WHERE {ARTIST_WHERE}
-                 ORDER BY a.sort_name, a.id LIMIT :limit OFFSET :offset"
+                "SELECT {ARTIST_COLS} FROM artists a WHERE {}
+                 ORDER BY a.sort_name, a.id LIMIT :limit OFFSET :offset",
+                artist_where(Scope::One)
             ))?
             .query_map(
                 named_params! {":account": account, ":fav": filter.favorites_only, ":dl": filter.downloaded_only, ":limit": limit, ":offset": offset},
@@ -276,7 +331,7 @@ impl Store {
         self.call(move |c| {
             count(
                 c,
-                &format!("SELECT COUNT(*) FROM albums a WHERE {ALBUM_WHERE}"),
+                &format!("SELECT COUNT(*) FROM albums a WHERE {}", album_where(Scope::One)),
                 named_params! {":account": account, ":fav": filter.favorites_only, ":dl": filter.downloaded_only},
             )
         })
@@ -303,7 +358,7 @@ impl Store {
         self.call(move |c| {
             count(
                 c,
-                &format!("SELECT COUNT(*) FROM tracks t WHERE {}", track_where()),
+                &format!("SELECT COUNT(*) FROM tracks t WHERE {}", track_where(Scope::One)),
                 named_params! {":account": account, ":fav": filter.favorites_only, ":dl": filter.downloaded_only},
             )
         })
@@ -322,7 +377,7 @@ impl Store {
             c.prepare(&format!(
                 "SELECT {TRACK_COLS} FROM tracks t WHERE {}
                  ORDER BY t.name, t.id LIMIT :limit OFFSET :offset",
-                track_where()
+                track_where(Scope::One)
             ))?
             .query_map(
                 named_params! {":account": account, ":fav": filter.favorites_only, ":dl": filter.downloaded_only, ":limit": limit, ":offset": offset},
@@ -342,7 +397,10 @@ impl Store {
         self.call(move |c| {
             count(
                 c,
-                &format!("SELECT COUNT(*) FROM playlists p WHERE {PLAYLIST_WHERE}"),
+                &format!(
+                    "SELECT COUNT(*) FROM playlists p WHERE {}",
+                    playlist_where(Scope::One)
+                ),
                 named_params! {":account": account, ":dl": downloaded_only},
             )
         })
@@ -358,8 +416,9 @@ impl Store {
     ) -> Result<Vec<PlaylistSummary>, StoreError> {
         self.call(move |c| {
             c.prepare(&format!(
-                "{PLAYLIST_SELECT} WHERE {PLAYLIST_WHERE}
-                 GROUP BY p.id ORDER BY p.sort_name, p.id LIMIT :limit OFFSET :offset"
+                "{PLAYLIST_SELECT} WHERE {}
+                 GROUP BY p.id ORDER BY p.sort_name, p.id LIMIT :limit OFFSET :offset",
+                playlist_where(Scope::One)
             ))?
             .query_map(
                 named_params! {":account": account, ":dl": downloaded_only, ":limit": limit, ":offset": offset},
@@ -380,7 +439,7 @@ impl Store {
             count(
                 c,
                 "SELECT COUNT(*) FROM playlist_items i
-                 JOIN tracks t ON t.account_id = i.account_id AND t.id = i.track_id
+                 JOIN tracks t ON t.account_id = i.item_account_id AND t.id = i.track_id
                  WHERE i.account_id = :account AND i.playlist_id = :id",
                 named_params! {":account": account, ":id": id},
             )
@@ -510,8 +569,9 @@ impl Store {
             )?;
             let playlists = c
                 .prepare(&format!(
-                    "{PLAYLIST_SELECT} WHERE {PLAYLIST_WHERE}
-                     GROUP BY p.id ORDER BY p.sort_name, p.id LIMIT :limit"
+                    "{PLAYLIST_SELECT} WHERE {}
+                     GROUP BY p.id ORDER BY p.sort_name, p.id LIMIT :limit",
+                    playlist_where(Scope::One)
                 ))?
                 .query_map(
                     named_params! {":account": account, ":dl": false, ":limit": HOME_LIMIT},
@@ -523,6 +583,197 @@ impl Store {
                 favorite_albums,
                 playlists,
             })
+        })
+        .await
+    }
+}
+
+/// Lists across the signed-in Jellyfin account and the local account, each row tagged with its account.
+/// The signed-in account's rows come first, then the local ones, each sorted as in the one-account lists.
+impl Store {
+    pub async fn count_playlists_of_both(
+        &self,
+        signed_in: Option<AccountId>,
+        local: AccountId,
+        downloaded_only: bool,
+    ) -> Result<i64, StoreError> {
+        self.call(move |c| {
+            count(
+                c,
+                &format!(
+                    "SELECT COUNT(*) FROM playlists p WHERE {}",
+                    playlist_where(Scope::Both)
+                ),
+                named_params! {":signed": signed_in, ":local": local, ":dl": downloaded_only},
+            )
+        })
+        .await
+    }
+
+    pub async fn playlists_of_both(
+        &self,
+        signed_in: Option<AccountId>,
+        local: AccountId,
+        downloaded_only: bool,
+        offset: i64,
+        limit: i64,
+    ) -> Result<Vec<(AccountId, PlaylistSummary)>, StoreError> {
+        self.call(move |c| {
+            c.prepare(&format!(
+                "{PLAYLIST_SELECT} WHERE {} GROUP BY p.account_id, p.id
+                 ORDER BY p.account_id = :local, p.sort_name, p.id LIMIT :limit OFFSET :offset",
+                playlist_where(Scope::Both)
+            ))?
+            .query_map(
+                named_params! {":signed": signed_in, ":local": local, ":dl": downloaded_only, ":limit": limit, ":offset": offset},
+                |r| Ok((r.get(6)?, playlist_summary_from(r)?)),
+            )?
+            .collect()
+        })
+        .await
+    }
+
+    pub async fn count_favorite_artists(
+        &self,
+        signed_in: Option<AccountId>,
+        local: AccountId,
+        downloaded_only: bool,
+    ) -> Result<i64, StoreError> {
+        self.count_favorites(
+            "artists a",
+            artist_where(Scope::Both),
+            signed_in,
+            local,
+            downloaded_only,
+        )
+        .await
+    }
+
+    pub async fn favorite_artists(
+        &self,
+        signed_in: Option<AccountId>,
+        local: AccountId,
+        downloaded_only: bool,
+        offset: i64,
+        limit: i64,
+    ) -> Result<Vec<(AccountId, Artist)>, StoreError> {
+        let sql = format!(
+            "SELECT {ARTIST_COLS}, a.account_id FROM artists a WHERE {}
+             ORDER BY a.account_id = :local, a.sort_name, a.id LIMIT :limit OFFSET :offset",
+            artist_where(Scope::Both)
+        );
+        self.favorites(sql, signed_in, local, downloaded_only, offset, limit, |r| {
+            Ok((r.get(5)?, artist_from(r)?))
+        })
+        .await
+    }
+
+    pub async fn count_favorite_albums(
+        &self,
+        signed_in: Option<AccountId>,
+        local: AccountId,
+        downloaded_only: bool,
+    ) -> Result<i64, StoreError> {
+        self.count_favorites(
+            "albums a",
+            album_where(Scope::Both),
+            signed_in,
+            local,
+            downloaded_only,
+        )
+        .await
+    }
+
+    pub async fn favorite_albums(
+        &self,
+        signed_in: Option<AccountId>,
+        local: AccountId,
+        downloaded_only: bool,
+        offset: i64,
+        limit: i64,
+    ) -> Result<Vec<(AccountId, Album)>, StoreError> {
+        let sql = format!(
+            "SELECT {ALBUM_COLS}, a.account_id FROM albums a WHERE {}
+             ORDER BY a.account_id = :local, a.sort_name, a.id LIMIT :limit OFFSET :offset",
+            album_where(Scope::Both)
+        );
+        self.favorites(sql, signed_in, local, downloaded_only, offset, limit, |r| {
+            Ok((r.get(8)?, album_from(r)?))
+        })
+        .await
+    }
+
+    pub async fn count_favorite_tracks(
+        &self,
+        signed_in: Option<AccountId>,
+        local: AccountId,
+        downloaded_only: bool,
+    ) -> Result<i64, StoreError> {
+        self.count_favorites(
+            "tracks t",
+            track_where(Scope::Both),
+            signed_in,
+            local,
+            downloaded_only,
+        )
+        .await
+    }
+
+    pub async fn favorite_tracks(
+        &self,
+        signed_in: Option<AccountId>,
+        local: AccountId,
+        downloaded_only: bool,
+        offset: i64,
+        limit: i64,
+    ) -> Result<Vec<(AccountId, Track)>, StoreError> {
+        let sql = format!(
+            "SELECT {TRACK_COLS}, t.account_id FROM tracks t WHERE {}
+             ORDER BY t.account_id = :local, t.name, t.id LIMIT :limit OFFSET :offset",
+            track_where(Scope::Both)
+        );
+        self.favorites(sql, signed_in, local, downloaded_only, offset, limit, |r| {
+            Ok((r.get(12)?, track_from(r)?))
+        })
+        .await
+    }
+
+    async fn count_favorites(
+        &self,
+        table: &'static str,
+        filter: String,
+        signed_in: Option<AccountId>,
+        local: AccountId,
+        downloaded_only: bool,
+    ) -> Result<i64, StoreError> {
+        self.call(move |c| {
+            count(
+                c,
+                &format!("SELECT COUNT(*) FROM {table} WHERE {filter}"),
+                named_params! {":signed": signed_in, ":local": local, ":fav": true, ":dl": downloaded_only},
+            )
+        })
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn favorites<T: Send + 'static>(
+        &self,
+        sql: String,
+        signed_in: Option<AccountId>,
+        local: AccountId,
+        downloaded_only: bool,
+        offset: i64,
+        limit: i64,
+        row: fn(&Row) -> rusqlite::Result<T>,
+    ) -> Result<Vec<T>, StoreError> {
+        self.call(move |c| {
+            c.prepare(&sql)?
+                .query_map(
+                    named_params! {":signed": signed_in, ":local": local, ":fav": true, ":dl": downloaded_only, ":limit": limit, ":offset": offset},
+                    row,
+                )?
+                .collect()
         })
         .await
     }
@@ -767,5 +1018,150 @@ mod tests {
         assert_eq!(found.len(), 2);
         assert_eq!(found[&r(a, "j")], track("j"));
         assert_eq!(found[&r(local, "l")], track("l"));
+    }
+
+    #[tokio::test]
+    async fn favourites_of_both_accounts_list_the_signed_in_ones_first() {
+        let (store, a, b) = setup().await;
+        let l = store.local_account().await.unwrap();
+        sql(&store, format!(
+            "INSERT INTO artists (account_id, id, name, sort_name, is_favorite) VALUES
+               ({a}, 'ja', 'Z', 'z', 1), ({l}, 'la', 'A', 'a', 1), ({l}, 'lx', 'B', 'b', 0), ({b}, 'ba', 'C', 'c', 1);
+             INSERT INTO albums (account_id, id, name, sort_name, artist_name, is_favorite) VALUES
+               ({a}, 'jal', 'Z', 'z', 'Z', 1), ({l}, 'lal', 'A', 'a', 'A', 1), ({b}, 'bal', 'C', 'c', 'C', 1);
+             INSERT INTO album_artists VALUES ({a}, 'jal', 'ja', 0), ({l}, 'lal', 'la', 0), ({l}, 'lal', 'lx', 1), ({b}, 'bal', 'ba', 0);
+             INSERT INTO tracks (account_id, id, name, artist_names, is_favorite) VALUES
+               ({a}, 'jt', 'z', 'Z', 1), ({a}, 'jd', 'y', 'Z', 1), ({l}, 'lt', 'a', 'A', 1), ({b}, 'bt', 'c', 'C', 1);
+             INSERT INTO downloads (account_id, track_id, state) VALUES ({a}, 'jd', 'done');"
+        )).await;
+
+        let tracks = store
+            .favorite_tracks(Some(a), l, false, 0, 10)
+            .await
+            .unwrap();
+        let ids: Vec<_> = tracks
+            .iter()
+            .map(|(acc, t)| (*acc, t.id.as_str()))
+            .collect();
+        assert_eq!(ids, [(a, "jd"), (a, "jt"), (l, "lt")]);
+        assert_eq!(
+            store
+                .count_favorite_tracks(Some(a), l, false)
+                .await
+                .unwrap(),
+            3
+        );
+
+        let albums = store
+            .favorite_albums(Some(a), l, false, 0, 10)
+            .await
+            .unwrap();
+        let ids: Vec<_> = albums
+            .iter()
+            .map(|(acc, x)| (*acc, x.id.as_str()))
+            .collect();
+        assert_eq!(ids, [(a, "jal"), (l, "lal")]);
+        let artists = store
+            .favorite_artists(Some(a), l, false, 0, 10)
+            .await
+            .unwrap();
+        let ids: Vec<_> = artists
+            .iter()
+            .map(|(acc, x)| (*acc, x.id.as_str()))
+            .collect();
+        assert_eq!(ids, [(a, "ja"), (l, "la")]);
+        assert_eq!(
+            store
+                .count_favorite_artists(Some(a), l, false)
+                .await
+                .unwrap(),
+            2
+        );
+
+        let local_only = store.favorite_tracks(None, l, false, 0, 10).await.unwrap();
+        assert_eq!(
+            local_only,
+            [(
+                l,
+                store.tracks_by_ids(l, vec!["lt".into()]).await.unwrap()[0].clone()
+            )]
+        );
+        assert_eq!(
+            store.count_favorite_albums(None, l, false).await.unwrap(),
+            1
+        );
+
+        let offline = store
+            .favorite_tracks(Some(a), l, true, 0, 10)
+            .await
+            .unwrap();
+        let ids: Vec<_> = offline.iter().map(|(_, t)| t.id.as_str()).collect();
+        assert_eq!(ids, ["jd", "lt"]);
+        assert_eq!(
+            store.count_favorite_albums(Some(a), l, true).await.unwrap(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn playlists_of_both_accounts_count_items_of_any_account() {
+        let (store, a, b) = setup().await;
+        let l = store.local_account().await.unwrap();
+        sql(&store, format!(
+            "INSERT INTO tracks (account_id, id, name, artist_names, is_favorite, duration_ms) VALUES
+               ({a}, 'jt', 'j', 'A', 0, 1000), ({a}, 'jd', 'd', 'A', 0, 500), ({l}, 'lt', 'l', 'A', 0, 2000);
+             INSERT INTO playlists (account_id, id, name, sort_name) VALUES
+               ({a}, 'jp', 'Z', 'z'), ({l}, 'lp', 'A', 'a'), ({l}, 'lq', 'B', 'b'), ({b}, 'bp', 'C', 'c');
+             INSERT INTO playlist_items VALUES
+               ({a}, 'jp', 0, 'jd', {a}), ({l}, 'lp', 0, 'lt', {l}), ({l}, 'lp', 1, 'jt', {a}), ({l}, 'lp', 2, 'gone', {a}),
+               ({l}, 'lq', 0, 'jt', {a});
+             INSERT INTO downloads (account_id, track_id, state) VALUES ({a}, 'jd', 'done');"
+        )).await;
+
+        let listed = store
+            .playlists_of_both(Some(a), l, false, 0, 10)
+            .await
+            .unwrap();
+        let rows: Vec<_> = listed
+            .iter()
+            .map(|(acc, s)| (*acc, s.playlist.id.as_str(), s.track_count, s.duration_ms))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (a, "jp", 1, Some(500)),
+                (l, "lp", 2, Some(3000)),
+                (l, "lq", 1, Some(1000))
+            ]
+        );
+        assert_eq!(
+            store
+                .count_playlists_of_both(Some(a), l, false)
+                .await
+                .unwrap(),
+            3
+        );
+        assert_eq!(
+            store.count_playlists_of_both(None, l, false).await.unwrap(),
+            2
+        );
+
+        let offline = store
+            .playlists_of_both(Some(a), l, true, 0, 10)
+            .await
+            .unwrap();
+        let ids: Vec<_> = offline
+            .iter()
+            .map(|(_, s)| s.playlist.id.as_str())
+            .collect();
+        assert_eq!(ids, ["jp", "lp"]);
+
+        let tracks = store.playlist_tracks(l, "lp", 0, -1).await.unwrap();
+        let ids: Vec<_> = tracks
+            .iter()
+            .map(|t| (t.position, t.track.id.as_str()))
+            .collect();
+        assert_eq!(ids, [(0, "lt"), (1, "jt")]);
+        assert_eq!(store.count_playlist_tracks(l, "lp").await.unwrap(), 2);
     }
 }

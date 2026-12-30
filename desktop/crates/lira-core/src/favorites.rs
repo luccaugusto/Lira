@@ -29,10 +29,13 @@ pub enum FavoriteError {
     Server(#[from] ServerError),
     #[error("Changed on the server, but not on this device: {0}")]
     Store(#[from] StoreError),
+    #[error("Couldn't save the favourite: {0}")]
+    Local(StoreError),
 }
 
 /// Marks songs, albums and artists as favourites on the server, then on the device so the change shows before
 /// the next sync. Needs the server: when it can't be reached or refuses, nothing changes on the device.
+/// Favourites of the local account live on the device only and never need the server.
 #[derive(Clone)]
 pub struct Favorites {
     store: Store,
@@ -51,6 +54,18 @@ impl Favorites {
         id: &str,
         on: bool,
     ) -> Result<(), FavoriteError> {
+        let local = self
+            .store
+            .local_account()
+            .await
+            .map_err(FavoriteError::Local)?;
+        if account == local {
+            return self
+                .store
+                .set_favorite(account, kind.library_kind(), id.to_owned(), on)
+                .await
+                .map_err(FavoriteError::Local);
+        }
         self.server.set_favorite(id, on).await?;
         self.store
             .set_favorite(account, kind.library_kind(), id.to_owned(), on)
@@ -223,6 +238,26 @@ mod tests {
 
         assert!(is_favorite(&f.store, f.account, LibraryKind::Albums, "a1").await);
         assert!(is_favorite(&f.store, f.account, LibraryKind::Artists, "r1").await);
+        assert!(!f.track_is_favorite().await);
+    }
+
+    #[tokio::test]
+    async fn a_local_favourite_is_saved_on_the_device_only() {
+        let f = Fixture::new().await;
+        *f.server.fail.lock().unwrap() = Some(ServerError::Unreachable);
+        let local = f.store.local_account().await.unwrap();
+        f.store
+            .upsert_tracks(local, vec![track("l1")])
+            .await
+            .unwrap();
+
+        f.favorites
+            .set(local, FavoriteKind::Track, "l1", true)
+            .await
+            .unwrap();
+
+        assert!(is_favorite(&f.store, local, LibraryKind::Tracks, "l1").await);
+        assert!(f.server.calls.lock().unwrap().is_empty());
         assert!(!f.track_is_favorite().await);
     }
 }

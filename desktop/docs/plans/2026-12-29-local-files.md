@@ -253,8 +253,8 @@ enough, stop and ask instead of editing `store/`.
 
 ## Task 4: Local favourites and `LocalPlaylists` (PR 3)
 
-- [ ] `favorites.rs`: `Favorites::set(account, kind, id, on)` writes SQLite only for the local account.
-- [ ] `playlists.rs` with SQL in `store/local_playlists.rs`:
+- [x] `favorites.rs`: `Favorites::set(account, kind, id, on)` writes SQLite only for the local account.
+- [x] `playlists.rs` with SQL in `store/local_playlists.rs`:
 
   ```rust
   #[derive(Clone)]
@@ -271,11 +271,11 @@ enough, stop and ask instead of editing `store/`.
       pub async fn items(&self, playlist_id: &str) -> Result<Vec<Option<SourcedTrack>>, StoreError>;
   }
   ```
-- [ ] `store/library.rs`: Playlists and Favourites list queries taking `(signed_in: Option<AccountId>, local: AccountId)`
+- [x] `store/library.rs`: Playlists and Favourites list queries taking `(signed_in: Option<AccountId>, local: AccountId)`
   and returning `(AccountId, row)`, signed-in account's rows first, then local, each sorted by `sort_name`. Add them
   beside the single-account ones. `playlist_tracks` honours `item_account_id`.
-- [ ] `store/library_write.rs`: Jellyfin playlist item writes set `item_account_id = account_id`.
-- [ ] Tests:
+- [x] `store/library_write.rs`: Jellyfin playlist item writes set `item_account_id = account_id`.
+- [x] Tests:
   - `LocalPlaylists`: create with mixed refs; `items` → `None` for a deleted row; `copy_with` keeps source order,
     appends `extra`, leaves the Jellyfin playlist unchanged; remove renumbers positions.
   - `Favorites::set` on the local account never calls the server fake.
