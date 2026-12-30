@@ -17,7 +17,7 @@ The Makefile points Gradle at the JDK and SDK from the setup script, whatever `J
 
 ## Desktop
 
-A Rust desktop client lives in `desktop/` (see [desktop/PLAN.md](desktop/PLAN.md)). It needs a Rust toolchain, `libmpv`, `libxkbcommon` and `fontconfig` (Arch: `mpv libxkbcommon fontconfig`; Debian: `libmpv-dev libxkbcommon-dev`). `vulkan-icd-loader` is optional; without it rendering falls back to software.
+A Rust desktop client lives in `desktop/` (see [desktop/PLAN.md](desktop/PLAN.md)). It also plays music files from folders on disk, with or without a Jellyfin account (see [the local files design](desktop/docs/designs/2026-12-29-local-files.md)). It needs a Rust toolchain, `libmpv`, `libxkbcommon` and `fontconfig` (Arch: `mpv libxkbcommon fontconfig`; Debian: `libmpv-dev libxkbcommon-dev`). `vulkan-icd-loader` is optional; without it rendering falls back to software.
 
 ```sh
 make desktop       # release build, binary at desktop/target/release/lira
@@ -84,8 +84,9 @@ key_password=...
 ## TODO
 
 1. Revamp the logo.
-2. Redesign the UI.
-3. Submit to F-Droid on 2027-06-22, after six months of public development (see [FDROID-PLAN.md](FDROID-PLAN.md)).
+2. Redesign the UI. add three dot button to serve as right click in desktop (keep right click)
+3. allow for deleting playlists from jellyfin
+4. Submit to F-Droid on 2027-06-22, after six months of public development (see [FDROID-PLAN.md](FDROID-PLAN.md)).
 
 ## License
 

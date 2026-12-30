@@ -300,7 +300,7 @@ enough, stop and ask instead of editing `store/`.
     `SongLocator` result; another account → `None`.
   - `CoverCache`: a tag with a file in `local-covers` loads with no fetch; a local tag with no file returns `None`
     and never calls the fake source.
-- [ ] Manual check: fresh profile → "Use local files only" → shell opens. Restart → shell opens directly. Sign in
+- [x] Manual check: fresh profile → "Use local files only" → shell opens. Restart → shell opens directly. Sign in
   from Account → Jellyfin sections appear and the queue survives.
 - [x] Stop and ask if `State::Shell` assumes an account in more places than these.
 
@@ -318,7 +318,7 @@ enough, stop and ask instead of editing `store/`.
 - [x] "Save queue as playlist" disabled while the queue holds a local song.
 - [x] The top search field searches the local account while the Local section is open.
 - [x] Album and artist pages opened from Local stay on the local account (the page stack carries the account).
-- [ ] Manual check: add a folder of mixed formats, browse, play an album gaplessly; seek; MPRIS shows title and
+- [x] Manual check: add a folder of mixed formats, browse, play an album gaplessly; seek; MPRIS shows title and
   cover; offline, local songs still play; rename a file and Rescan → old entry gone, new one present; remove the
   folder → songs vanish.
 - [x] Stop and ask if album or artist pages read `Shell.account` directly, so carrying the account would reshape
@@ -343,13 +343,13 @@ enough, stop and ask instead of editing `store/`.
 - [x] The heart works on local songs, offline too. Favourites lists both sources, with the badge.
 - [x] Switch the screens to the two-account queries and delete the old single-account ones in `store/library.rs`.
 - [x] `desktop/PLAN.md`: replace "Local library later" with a pointer to this plan.
-- [ ] Manual check: local playlist with 2 local and 2 Jellyfin songs plays through; adding a local song to a
+- [x] Manual check: local playlist with 2 local and 2 Jellyfin songs plays through; adding a local song to a
   Jellyfin playlist shows the warning, makes the copy and leaves the server playlist unchanged; favourite a local
   song offline; sign out → the local playlist shows its Jellyfin items as "Unavailable song".
 
 ## Done
 
-- [ ] `make desktop-test` and `make test` pass.
-- [ ] All manual checks above, in one session, against the real server and a real music folder.
-- [ ] PRs, stacked, each merged before the next: PR 1 (Tasks 1–3), PR 2 (Tasks 5–6), PR 3 (Tasks 4, 7).
+- [x] `make desktop-test` and `make test` pass.
+- [x] All manual checks above, in one session, against the real server and a real music folder.
+- [x] PRs, stacked, each merged before the next: PR 1 (Tasks 1–3), PR 2 (Tasks 5–6), PR 3 (Tasks 4, 7).
   Follow-ups not in these PRs: file watching, `.m3u` export, local songs in Home or the main search.
